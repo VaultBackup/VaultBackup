@@ -79,10 +79,14 @@ func DumpWithOptions(workDir, dbType, uri string, opts Options) (Result, error) 
 	if bt == "" {
 		bt = "full"
 	}
-	// Incremental / differential / log (PITR) are catalog-reserved but not produced yet.
+	// differential / log (PITR) reserved. incremental is supported for files engine only.
 	switch strings.ToLower(strings.TrimSpace(bt)) {
-	case "incremental", "incr", "differential", "diff", "log", "wal", "binlog", "oplog":
-		return Result{}, fmt.Errorf("backup type %q is not implemented yet (agent produces full and schema only; see CAPABILITIES.md — catalog chain is ready for a future release)", bt)
+	case "differential", "diff", "log", "wal", "binlog", "oplog":
+		return Result{}, fmt.Errorf("backup type %q is not implemented yet (agent produces full, schema, and files-incremental; see CAPABILITIES.md)", bt)
+	case "incremental", "incr":
+		if t != "files" {
+			return Result{}, fmt.Errorf("backup type %q is only supported for database type \"files\" (mtime/size incremental); engine %q does not produce incrementals yet", bt, t)
+		}
 	}
 	outName := fmt.Sprintf("backup-%s-%s-%s", t, bt, start.UTC().Format("20060102T150405Z"))
 	var (
@@ -376,29 +380,11 @@ func dumpFiles(workDir, name, src string, opts Options) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("files path: %w", err)
 	}
-	stage := filepath.Join(workDir, name+"-stage")
-	_ = os.RemoveAll(stage)
-	var staged string
-	if opts.UseVSS {
-		staged, err = withVSSCopy(src, stage)
-	} else {
-		staged, err = directCopyTree(src, stage, st.IsDir())
+	bt := strings.ToLower(strings.TrimSpace(opts.BackupType))
+	if bt == "incremental" || bt == "incr" {
+		return dumpFilesIncremental(workDir, name, src, opts)
 	}
-	if err != nil {
-		return "", fmt.Errorf("files copy: %w", err)
-	}
-	out := outPath(workDir, name, ".tar.gz")
-	if err := tarGzDir(staged, out); err != nil {
-		if !st.IsDir() {
-			tmp := outPath(workDir, name, ".bin")
-			if e := copyFilePath(src, tmp); e == nil {
-				return gzipFile(tmp, outPath(workDir, name, ".bin.gz"))
-			}
-		}
-		return "", fmt.Errorf("files archive: %v", err)
-	}
-	_ = os.RemoveAll(stage)
-	return out, nil
+	return dumpFilesFull(workDir, name, src, opts, st)
 }
 
 func dumpCommand(workDir, name, cmdline string) (string, error) {
