@@ -536,6 +536,21 @@ func writeBackupCatalog(cfg config.Config, backupType, remote string, size int64
 			m.ChainID = st.ChainID
 			m.Sequence = st.Sequence
 		}
+	} else if kind == backup.KindIncr {
+		st, err := backup.UpdateChainAfterIncr(cfg.WorkDir, m.Engine, remote)
+		if err != nil {
+			log.Printf("catalog chain incr: %v", err)
+			if st2, e2 := backup.LoadChain(cfg.WorkDir); e2 == nil {
+				m.ChainID = st2.ChainID
+				m.Sequence = st2.Sequence + 1
+				m.BaseKey = st2.LastFullKey
+			}
+		} else {
+			m.ChainID = st.ChainID
+			m.Sequence = st.Sequence
+			m.BaseKey = st.LastFullKey
+			m.BaseHash = st.BaseHash
+		}
 	} else if st, err := backup.LoadChain(cfg.WorkDir); err == nil && st.ChainID != "" {
 		m.ChainID = st.ChainID
 		m.Sequence = st.Sequence + 1
