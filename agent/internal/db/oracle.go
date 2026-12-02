@@ -32,8 +32,11 @@ import (
 //	ORACLE_COMPRESSION   — ALL | DATA_ONLY | METADATA_ONLY (default ALL)
 //	ORACLE_RMAN_SCRIPT   — path to custom RMAN script ({out} placeholder)
 //	ORACLE_BACKUP        — rman | expdp | exp  (force mode)
-func dumpOracle(workDir, name, uri string) (string, error) {
+func dumpOracle(workDir, name, uri string, opts Options) (string, error) {
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("ORACLE_BACKUP")))
+	if mode == "" {
+		mode = strings.ToLower(strings.TrimSpace(opts.BackupType))
+	}
 	if mode == "" {
 		if u, err := url.Parse(normalizeOracleURI(uri)); err == nil {
 			mode = strings.ToLower(u.Query().Get("mode"))
