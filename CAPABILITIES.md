@@ -30,13 +30,32 @@ This document is the **source of truth** for what the desktop agent can do. Mark
 | mongodb | pure-Go or `mongodump` | yes | N/A | |
 | redis | pure-Go or `redis-cli --rdb` | yes | N/A | |
 | mssql | pure-Go / sqlcmd path | yes | yes | Logical |
-| oracle | exp/expdp path | yes | limited | |
+| oracle | RMAN (host `rman`) / expdp / exp | yes | limited | Prefer `ORACLE_BACKUP=rman` or URI `?mode=rman`; else Data Pump |
 | files | tree copy + tar.gz; **incremental** (mtime/size) | yes | N/A | Baseline in work dir `files-baseline.json` |
 | quickbooks / sage50 / access | file / native helpers | yes | N/A | Office desktop |
 | as400 | SSH SAVLIB/SAVOBJ or `file:.savf` | yes | N/A | Needs SSH authority on IBM i; not full BRMS |
 | command / custom | Allowlisted argv; shell off by default | yes | your script | `VAULTBACKUP_ALLOW_SHELL_COMMAND=1` for shell |
 
 Not claimed as full enterprise coverage for AS/400 BRMS/SAVSYS or Oracle physical RMAN fleets.
+
+### Oracle details
+
+| Mode | Trigger | Requirements |
+|------|---------|--------------|
+| **RMAN** | `ORACLE_BACKUP=rman`, URI `?mode=rman` / `?backup_type=rman`, config `backup_type=rman`/`native` | `rman` on PATH; optional `ORACLE_RMAN_SCRIPT` (`{out}` placeholder) |
+| **Data Pump** | default / `ORACLE_BACKUP=expdp` | `expdp` + DIRECTORY (`ORACLE_DIRECTORY`, default `DATA_PUMP_DIR`) |
+| **Classic exp** | fallback / `ORACLE_BACKUP=exp` | `exp` on PATH |
+
+URI: `oracle://user:pass@host:1521/ORCL` or EZCONNECT / TNS (`ORACLE_HOME`, `ORACLE_SID`, `TNS_ADMIN`). Optional: `ORACLE_SCHEMAS`, `ORACLE_PARALLEL`, `ORACLE_COMPRESSION`.
+
+### IBM i / AS/400 details
+
+| Mode | URI | Notes |
+|------|-----|--------|
+| **SSH SAVLIB / SAVOBJ** | `as400-ssh://user:pass@host/LIB1,LIB2` or `ibmi-ssh://…` | Query: `objects=`, `savsec=1`, `savcfg=1`, `key=`, `port=` |
+| **Local save file** | `file:/path/to/lib.savf` or a directory path | Copies/gzips `.savf` or tar.gz of a tree |
+
+Requires SSH authority on IBM i for remote saves. Not BRMS / SAVSYS.
 
 ## Backup catalog & restore
 
@@ -48,7 +67,7 @@ Every successful backup writes a **sidecar catalog** object:
 | Manifest | `<payload>.manifest.json` | Engine, kind, size, chain id, restore notes |
 | Chain state | agent work dir `chain.json` | Last full key / sequence (foundation for incremental & PITR) |
 
-**Supported `backup_type` today:** `full` (default), `schema` / `schema-only`, and **`incremental` for the `files` engine only** (mtime/size baseline in `files-baseline.json`).
+**Supported `backup_type` today:** `full` (default), `schema` / `schema-only`, **`incremental` for the `files` engine only** (mtime/size baseline in `files-baseline.json`), and Oracle **`rman`** / `native` when host tools are present (also via env/URI — see Oracle details).
 
 **Reserved (not implemented yet):** `differential`, `log` (WAL/binlog/trn/PITR). SQL-engine incrementals are not produced yet.
 
