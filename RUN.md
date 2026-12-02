@@ -23,7 +23,7 @@ Important keys:
 | `work_dir` | Working directory for dumps, chain, baseline |
 | `database.type` | Engine: `postgres`, `mysql`, `files`, … |
 | `database.uri` | Connection string or path |
-| `database.backup_type` | `full` (default), `schema`, or `incremental` (**files only**) |
+| `database.backup_type` | `full` (default), `schema`, `incremental` (**files only**), `rman` (**Oracle**) |
 | `destination.mode` | `local`, `s3`, `azure`, `webdav`, `sftp` |
 | `license.token` / env `AGENT_LICENSE_TOKEN` | License binding |
 | `terms_accepted` / `terms_version` | EULA gate |
@@ -38,7 +38,7 @@ Important keys:
 | `-webui-tls-cert` / `-webui-tls-key` | — | HTTPS for Web UI |
 | `-no-webui` | false | Disable Web UI |
 | `-once` | false | Run one backup then exit |
-| `-type` | *(empty)* | Override backup type for this run only (`full`, `schema`, or `incremental` for **files** engine). `differential` / `log` (PITR) are not implemented yet. |
+| `-type` | *(empty)* | Override backup type (`full`, `schema`, `incremental` for **files**, `rman` for **Oracle**). `differential` / `log` (PITR) not implemented. |
 | `-restore` | — | Restore from local path or destination object key |
 | `-restore-out` | work dir | Output path for restored payload |
 | `-self-update` | false | Download latest agent binary from license server |
@@ -75,3 +75,36 @@ After install, the user enters **AGENT_LICENSE_TOKEN**. The agent binds the devi
 ## Support
 
 See [docs/SUPPORT.md](docs/SUPPORT.md) and [CAPABILITIES.md](CAPABILITIES.md).
+
+## Oracle (RMAN / Data Pump)
+
+```bash
+# Data Pump (default when expdp available)
+export ORACLE_HOME=/u01/app/oracle/product/19.0.0/dbhome_1
+export ORACLE_SID=ORCL
+./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once
+
+# Force RMAN
+export ORACLE_BACKUP=rman
+# optional custom script; {out} is replaced with the agent output path
+export ORACLE_RMAN_SCRIPT=/etc/vaultbackup/rman-full.rcv
+./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once
+```
+
+Config URI examples:
+
+- `oracle://system:secret@dbhost:1521/ORCL`
+- `oracle://system:secret@dbhost:1521/ORCL?mode=rman`
+
+## IBM i / AS/400
+
+```bash
+# Remote SAVLIB over SSH
+# database.type: as400
+# database.uri: as400-ssh://qsecofr:pass@ibmi.example.com/MYLIB,APPLIB?savsec=1
+
+# Local save file already produced on the IFS / share
+# database.uri: file:/mnt/ibmi/MYLIB.savf
+```
+
+SSH key auth: `as400-ssh://user@host/MYLIB?key=/path/id_rsa&port=22`.
