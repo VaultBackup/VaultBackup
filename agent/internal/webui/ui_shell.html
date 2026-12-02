@@ -80,7 +80,7 @@ th { color: var(--muted); font-weight: 600; }
     </div>
 
     <div class="wizard-step active" data-step="1">
-      <h2>License &amp; terms</h2>
+      <h2>License & terms</h2>
       <div class="eula-box" id="eula-text">Loading terms…</div>
       <label class="check"><input type="checkbox" id="terms_accepted"/> I accept the End User License Agreement</label>
       <div class="field" style="margin-top:12px">
@@ -125,13 +125,14 @@ th { color: var(--muted); font-weight: 600; }
             <option value="full">Full</option>
             <option value="schema">Schema only</option>
             <option value="incremental">Incremental (files engine only)</option>
+            <option value="rman">RMAN (Oracle host tools)</option>
           </select>
         </div>
       </div>
       <div class="field">
         <label for="db_uri">Connection URI</label>
         <textarea id="db_uri" placeholder="postgres://user:pass@127.0.0.1:5432/db?sslmode=disable"></textarea>
-        <div class="hint">Prefer 127.0.0.1 over localhost if you hit IPv6 issues. Built-in dumps work without installing client tools. For files, use a folder path or file:/path.</div>
+        <div class="hint">Oracle: oracle://user:pass@host:1521/ORCL or ?mode=rman. AS/400: as400-ssh://user@host/LIB or file:/path.savf. Prefer 127.0.0.1 for SQL engines.</div>
       </div>
       <div class="row">
         <div class="field">
@@ -178,7 +179,7 @@ th { color: var(--muted); font-weight: 600; }
     </div>
 
     <div class="wizard-step" data-step="4">
-      <h2>Review &amp; save</h2>
+      <h2>Review & save</h2>
       <p class="hint" id="review-summary">Confirm settings, then save. You can run a backup immediately after.</p>
       <div class="nav">
         <button type="button" class="btn btn-ghost" id="back-4">Back</button>
