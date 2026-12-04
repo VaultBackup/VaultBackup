@@ -34,7 +34,8 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .field label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
 .field input, .field select, .field textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: #0b1220; color: var(--text); font: inherit; }
 .field textarea { min-height: 72px; resize: vertical; }
-.hint { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+.hint { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+.hint strong { color: #cbd5e1; font-weight: 600; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 14px; border-radius: 8px; border: 1px solid transparent; font: inherit; cursor: pointer; font-weight: 600; }
@@ -42,6 +43,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .btn-primary:hover { background: var(--brand-dim); }
 .btn-ghost { background: transparent; border-color: var(--border); color: var(--text); }
 .btn-danger { background: #7f1d1d; color: #fecaca; border-color: #991b1b; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .nav { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
 .wizard-step { display: none; }
 .wizard-step.active { display: block; }
@@ -62,6 +64,36 @@ th { color: var(--muted); font-weight: 600; }
 .check input { margin-top: 3px; }
 #panel-stored .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .dest-grid { display: grid; gap: 10px; }
+.type-help {
+  margin-top: 6px; padding: 10px 12px; border-radius: 8px;
+  background: #0b1220; border: 1px solid var(--border);
+  font-size: 0.8rem; color: var(--muted); line-height: 1.45;
+}
+.type-help .tag {
+  display: inline-block; font-size: 0.7rem; font-weight: 700;
+  letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 2px 7px; border-radius: 999px; margin-right: 6px; vertical-align: middle;
+}
+.tag-full { background: #14532d; color: #86efac; }
+.tag-schema { background: #1e3a5f; color: #93c5fd; }
+.tag-incr { background: #0c4a6e; color: #7dd3fc; }
+.tag-log { background: #4c1d95; color: #c4b5fd; }
+.tag-rman { background: #7c2d12; color: #fdba74; }
+.badge-kind {
+  display: inline-block; font-size: 0.7rem; font-weight: 600;
+  padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border);
+  color: var(--muted); text-transform: uppercase;
+}
+.badge-kind.log { border-color: #5b21b6; color: #c4b5fd; }
+.badge-kind.incremental { border-color: #0369a1; color: #7dd3fc; }
+.badge-kind.schema { border-color: #1d4ed8; color: #93c5fd; }
+.callout {
+  margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid #3b0764; background: #1e1033; font-size: 0.8rem; color: #ddd6fe;
+  display: none;
+}
+.callout.show { display: block; }
+.callout code { font-size: 0.78rem; background: #0b1220; padding: 1px 5px; border-radius: 4px; }
 </style>
 </head>
 <body>
@@ -124,15 +156,22 @@ th { color: var(--muted); font-weight: 600; }
           <select id="backup_type">
             <option value="full">Full</option>
             <option value="schema">Schema only</option>
-            <option value="incremental">Incremental (files engine only)</option>
+            <option value="incremental">Incremental (files only)</option>
+            <option value="log">Log / WAL (Postgres PITR)</option>
             <option value="rman">RMAN (Oracle host tools)</option>
           </select>
+          <div id="type-help" class="type-help"></div>
         </div>
       </div>
       <div class="field">
         <label for="db_uri">Connection URI</label>
         <textarea id="db_uri" placeholder="postgres://user:pass@127.0.0.1:5432/db?sslmode=disable"></textarea>
-        <div class="hint">Oracle: oracle://user:pass@host:1521/ORCL or ?mode=rman. AS/400: as400-ssh://user@host/LIB or file:/path.savf. Prefer 127.0.0.1 for SQL engines.</div>
+        <div class="hint" id="uri-hint">Prefer 127.0.0.1 over localhost for SQL engines. Built-in dumps work without client tools.</div>
+      </div>
+      <div id="wal-callout" class="callout">
+        <strong>WAL archive required.</strong> Point Postgres <code>archive_command</code> at a directory this agent can read, then set
+        <code>PG_WAL_ARCHIVE=/path</code> or add <code>?archive_dir=/path</code> to the URI.
+        Ship <em>log</em> backups after at least one full base. Recovery is operator-driven (restore base → place segments → set target time/LSN).
       </div>
       <div class="row">
         <div class="field">
@@ -206,14 +245,14 @@ th { color: var(--muted); font-weight: 600; }
 
   <div class="card" id="panel-stored">
     <h2>Stored backups</h2>
-    <div class="hint" style="margin-bottom:8px">List, restore (download/decrypt), or delete objects on the configured destination.</div>
+    <div class="hint" style="margin-bottom:8px">List, restore (download/decrypt), or delete objects on the configured destination. Log/WAL objects need a prior full base for recovery.</div>
     <div style="margin-bottom:10px">
       <button type="button" class="btn btn-ghost" id="btn-refresh-backups">Refresh</button>
     </div>
     <div style="overflow:auto">
       <table>
-        <thead><tr><th>Key</th><th>Size</th><th>Modified</th><th></th></tr></thead>
-        <tbody id="backups-body"><tr><td colspan="4" class="hint">No data yet</td></tr></tbody>
+        <thead><tr><th>Key</th><th>Kind</th><th>Size</th><th>Modified</th><th></th></tr></thead>
+        <tbody id="backups-body"><tr><td colspan="5" class="hint">No data yet</td></tr></tbody>
       </table>
     </div>
   </div>
