@@ -16,6 +16,11 @@ type Result struct {
 	Type      string
 	Duration  time.Duration
 	Error     string
+	// Optional PITR / log-shipping metadata.
+	RangeStart *time.Time
+	RangeEnd   *time.Time
+	LogPos     string // high-water mark (e.g. last WAL segment name)
+	Notes      string
 }
 
 // ChainState tracks incremental/differential base.
@@ -79,10 +84,16 @@ func DumpWithOptions(workDir, dbType, uri string, opts Options) (Result, error) 
 	if bt == "" {
 		bt = "full"
 	}
-	// differential / log (PITR) reserved. incremental is supported for files engine only.
+	// differential reserved. incremental = files only. log/wal = postgres WAL archive shipping.
 	switch strings.ToLower(strings.TrimSpace(bt)) {
-	case "differential", "diff", "log", "wal", "binlog", "oplog":
-		return Result{}, fmt.Errorf("backup type %q is not implemented yet (agent produces full, schema, and files-incremental; see CAPABILITIES.md)", bt)
+	case "differential", "diff":
+		return Result{}, fmt.Errorf("backup type %q is not implemented yet (see CAPABILITIES.md)", bt)
+	case "binlog", "oplog":
+		return Result{}, fmt.Errorf("backup type %q is not implemented yet for engine %q (postgres supports log/wal archive shipping)", bt, t)
+	case "log", "wal":
+		if t != "postgres" {
+			return Result{}, fmt.Errorf("backup type %q is only supported for database type \"postgres\" (WAL archive shipping); engine %q not supported yet", bt, t)
+		}
 	case "incremental", "incr":
 		if t != "files" {
 			return Result{}, fmt.Errorf("backup type %q is only supported for database type \"files\" (mtime/size incremental); engine %q does not produce incrementals yet", bt, t)
@@ -97,6 +108,18 @@ func DumpWithOptions(workDir, dbType, uri string, opts Options) (Result, error) 
 	schemaOnly := opts.SchemaOnly()
 	switch t {
 	case "postgres", "cockroach":
+		if t == "postgres" {
+			btl := strings.ToLower(strings.TrimSpace(bt))
+			if btl == "log" || btl == "wal" {
+				var lr Result
+				lr, err = dumpPostgresLog(workDir, outName, uri, opts)
+				if err == nil {
+					lr.Duration = time.Since(start)
+					return lr, nil
+				}
+				return lr, err
+			}
+		}
 		path, err = dumpPostgres(workDir, outName, uri, t, preferNative, schemaOnly)
 	case "mysql":
 		path, err = dumpMySQL(workDir, outName, uri, preferNative, schemaOnly)
