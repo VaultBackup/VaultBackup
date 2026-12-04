@@ -20,9 +20,9 @@ const FormatVersion = 1
 const (
 	KindFull   = "full"
 	KindSchema = "schema"
-	KindIncr   = "incremental"  // reserved — not produced yet
-	KindDiff   = "differential" // reserved — not produced yet
-	KindLog    = "log"          // reserved — WAL/binlog/trn shipping later
+	KindIncr   = "incremental"  // files engine (mtime/size)
+	KindDiff   = "differential" // reserved
+	KindLog    = "log"          // postgres WAL archive shipping (PITR foundation)
 )
 
 // Manifest is written alongside each backup object (<object>.manifest.json).
@@ -50,6 +50,7 @@ type Manifest struct {
 
 	RangeStart *time.Time `json:"range_start,omitempty"`
 	RangeEnd   *time.Time `json:"range_end,omitempty"`
+	LogPos     string     `json:"log_pos,omitempty"` // high-water mark (WAL segment, binlog file, …)
 
 	DestMode string `json:"dest_mode,omitempty"`
 	Notes    string `json:"notes,omitempty"`
@@ -63,6 +64,9 @@ type ChainState struct {
 	LastFullKey string    `json:"last_full_key,omitempty"`
 	LastIncrAt  time.Time `json:"last_incr_at,omitempty"`
 	LastIncrKey string    `json:"last_incr_key,omitempty"`
+	LastLogAt   time.Time `json:"last_log_at,omitempty"`
+	LastLogKey  string    `json:"last_log_key,omitempty"`
+	LastLogPos  string    `json:"last_log_pos,omitempty"` // e.g. last WAL segment name
 	Sequence    int       `json:"sequence"`
 	BaseHash    string    `json:"base_hash,omitempty"`
 	UpdatedAt   time.Time `json:"updated_at"`
@@ -93,6 +97,8 @@ func ContentTypeForExt(path string) string {
 		return "application/sql"
 	case strings.HasSuffix(base, ".rdb"):
 		return "application/x-redis-rdb"
+	case strings.HasSuffix(base, ".wal.tar.gz"):
+		return "application/gzip"
 	case strings.HasSuffix(base, ".tar.gz"), strings.HasSuffix(base, ".tgz"):
 		return "application/gzip"
 	case strings.HasSuffix(base, ".db.gz"), strings.HasSuffix(base, ".db"):
@@ -113,7 +119,7 @@ func OriginalExt(path string) string {
 		base = strings.TrimSuffix(base, ".VBENC")
 		lower = strings.ToLower(base)
 	}
-	for _, suf := range []string{".sql.gz", ".tar.gz", ".db.gz", ".sql", ".rdb", ".dump", ".bak", ".gz", ".zip", ".db"} {
+	for _, suf := range []string{".wal.tar.gz", ".sql.gz", ".tar.gz", ".db.gz", ".sql", ".rdb", ".dump", ".bak", ".gz", ".zip", ".db"} {
 		if strings.HasSuffix(lower, suf) {
 			return suf
 		}
@@ -224,7 +230,10 @@ func restoreHint(engine, kind string) string {
 		if kind == KindSchema {
 			return "Apply SQL DDL with psql. Full data restore uses the SQL dump (not pg_wal PITR)."
 		}
-		return "Restore: decrypt if needed, gunzip, apply with psql. PITR via pg_wal is not included in this object."
+		if kind == KindLog {
+			return "WAL segment archive (.wal.tar.gz). For PITR: restore a prior full/base backup, place these segments for restore_command/pg_wal, set recovery target time or LSN, start Postgres in recovery. Not a standalone database dump."
+		}
+		return "Restore: decrypt if needed, gunzip, apply with psql. For continuous recovery use backup_type=log (WAL archive shipping) in addition to full bases."
 	case "mysql":
 		return "Restore: decrypt if needed, gunzip, apply with mysql client. Binlog PITR is not included in this object."
 	case "mssql":
@@ -254,6 +263,28 @@ func UpdateChainAfterFull(workDir, engine, objectKey, baseHash string) (ChainSta
 	st.LastFullKey = objectKey
 	st.Sequence++
 	st.BaseHash = baseHash
+	if err := SaveChain(workDir, st); err != nil {
+		return st, err
+	}
+	return st, nil
+}
+
+// UpdateChainAfterLog records a successful log/WAL shipping backup on the chain.
+func UpdateChainAfterLog(workDir, engine, objectKey, logPos string) (ChainState, error) {
+	st, err := LoadChain(workDir)
+	if err != nil {
+		return st, err
+	}
+	if st.ChainID == "" {
+		st.ChainID = fmt.Sprintf("%s-%d", strings.ReplaceAll(engine, "/", "-"), time.Now().Unix())
+	}
+	st.Engine = engine
+	st.LastLogAt = time.Now().UTC()
+	st.LastLogKey = objectKey
+	if logPos != "" {
+		st.LastLogPos = logPos
+	}
+	st.Sequence++
 	if err := SaveChain(workDir, st); err != nil {
 		return st, err
 	}
