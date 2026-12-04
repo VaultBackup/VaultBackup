@@ -312,7 +312,7 @@ func doBackup(cfg config.Config, typeOverride string) error {
 		"event": "backup_finished", "ok": true, "code": errcode.OK, "type": bt,
 		"size": res.SizeBytes, "duration": dur.Seconds(), "remote": remote, "name": cfg.Name,
 	})
-	writeBackupCatalog(cfg, bt, remote, res.SizeBytes, cfg.Security.Encrypt, res.Path, uploadPath)
+	writeBackupCatalog(cfg, bt, remote, res, uploadPath)
 	applyRetention(cfg)
 	return nil
 }
@@ -521,11 +521,28 @@ func copyFileSimple(src, dst string) error {
 	return err
 }
 
-func writeBackupCatalog(cfg config.Config, backupType, remote string, size int64, encrypted bool, dumpPath, uploadPath string) {
+func writeBackupCatalog(cfg config.Config, backupType, remote string, res db.Result, uploadPath string) {
+	dumpPath := res.Path
+	size := res.SizeBytes
+	encrypted := cfg.Security.Encrypt
 	m := backup.NewManifest(cfg.Name, version, cfg.Database.Type, backupType, remote, size, encrypted, cfg.Destination.Mode, dumpPath)
 	if dumpPath == "" {
 		m.ContentType = backup.ContentTypeForExt(uploadPath)
 		m.OriginalExt = backup.OriginalExt(uploadPath)
+	}
+	if res.RangeStart != nil {
+		m.RangeStart = res.RangeStart
+	}
+	if res.RangeEnd != nil {
+		m.RangeEnd = res.RangeEnd
+	}
+	if res.LogPos != "" {
+		m.LogPos = res.LogPos
+	}
+	if res.Notes != "" && m.Notes == "" {
+		m.Notes = res.Notes
+	} else if res.Notes != "" {
+		m.Notes = m.Notes + " " + res.Notes
 	}
 	kind := backup.NormalizeKind(backupType)
 	if kind == backup.KindFull || kind == backup.KindSchema {
@@ -550,6 +567,22 @@ func writeBackupCatalog(cfg config.Config, backupType, remote string, size int64
 			m.Sequence = st.Sequence
 			m.BaseKey = st.LastFullKey
 			m.BaseHash = st.BaseHash
+		}
+	} else if kind == backup.KindLog {
+		st, err := backup.UpdateChainAfterLog(cfg.WorkDir, m.Engine, remote, res.LogPos)
+		if err != nil {
+			log.Printf("catalog chain log: %v", err)
+			if st2, e2 := backup.LoadChain(cfg.WorkDir); e2 == nil {
+				m.ChainID = st2.ChainID
+				m.Sequence = st2.Sequence + 1
+				m.BaseKey = st2.LastFullKey
+			}
+		} else {
+			m.ChainID = st.ChainID
+			m.Sequence = st.Sequence
+			m.BaseKey = st.LastFullKey
+			m.BaseHash = st.BaseHash
+			m.LogPos = st.LastLogPos
 		}
 	} else if st, err := backup.LoadChain(cfg.WorkDir); err == nil && st.ChainID != "" {
 		m.ChainID = st.ChainID
