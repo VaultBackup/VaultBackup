@@ -24,7 +24,7 @@ This document is the **source of truth** for what the desktop agent can do. Mark
 
 | Type | Built-in / tool | full | schema-only | Notes |
 |------|-----------------|------|-------------|-------|
-| postgres / cockroach | pure-Go or `pg_dump` | yes | yes | Logical SQL dump |
+| postgres / cockroach | pure-Go or `pg_dump` | yes | yes | Logical SQL dump; postgres also **log/wal** archive shipping |
 | mysql / mariadb | pure-Go or `mysqldump` | yes | yes | `--single-transaction` when native |
 | sqlite | file copy / `sqlite3 .backup` | yes | N/A | |
 | mongodb | pure-Go or `mongodump` | yes | N/A | |
@@ -67,9 +67,11 @@ Every successful backup writes a **sidecar catalog** object:
 | Manifest | `<payload>.manifest.json` | Engine, kind, size, chain id, restore notes |
 | Chain state | agent work dir `chain.json` | Last full key / sequence (foundation for incremental & PITR) |
 
-**Supported `backup_type` today:** `full` (default), `schema` / `schema-only`, **`incremental` for the `files` engine only** (mtime/size baseline in `files-baseline.json`), and Oracle **`rman`** / `native` when host tools are present (also via env/URI — see Oracle details).
+**Supported `backup_type` today:** `full` (default), `schema` / `schema-only`, **`incremental` for the `files` engine only** (mtime/size baseline in `files-baseline.json`), Oracle **`rman`** / `native`, and PostgreSQL **`log`** / **`wal`** (WAL archive shipping).
 
-**Reserved (not implemented yet):** `differential`, `log` (WAL/binlog/trn/PITR). SQL-engine incrementals are not produced yet on the **desktop agent**.
+**Log / PITR foundation:** `log` / `wal` for **postgres** ships new segments from `PG_WAL_ARCHIVE` or URI `?archive_dir=` as `.wal.tar.gz` (catalog `kind=log`). True end-to-end recovery still needs a prior full/base and Postgres recovery config.
+
+**Reserved:** `differential`; MySQL `binlog` / Mongo `oplog` shipping not on agent yet. SQL table-level incrementals are cloud-console only.
 
 **Restore:**
 
@@ -77,7 +79,7 @@ Every successful backup writes a **sidecar catalog** object:
 - Web UI / API: `POST /api/backups/get` with `{ "key": "…" }` — downloads into work dir; decrypts when encrypted; returns `notes` from the manifest when available.
 - List: `GET /api/backups` omits `.manifest.json` sidecars and includes `chain` summary + `manifest_key` per object.
 
-PITR (point-in-time recovery via native WAL/binlog/transaction logs) is **not** implemented on agent path. Recovery model is restore of a full/schema object, then apply with engine tools. Files incrementals restore by extracting changed paths over a prior full tree.
+PITR recovery model for postgres log objects: restore a full/base, extract shipped WAL segments for `restore_command` / `pg_wal`, set recovery target, start Postgres in recovery. Files incrementals restore by extracting changed paths over a prior full tree.
 
 ## Console vs desktop agent
 
@@ -87,10 +89,19 @@ PITR (point-in-time recovery via native WAL/binlog/transaction logs) is **not** 
 | Full / schema | Yes | Yes |
 | Incremental | **Table/collection fingerprint** (PG/MySQL/MariaDB/Mongo) | **Files only** (mtime/size baseline) |
 | Differential | Table-level (same engines) | Not implemented |
-| PITR (WAL/binlog/oplog) | **Not implemented** | **Not implemented** |
+| PITR (WAL/binlog/oplog) | **Not implemented** | **Postgres WAL archive shipping** (`log`/`wal`); restore-to-time is operator-driven with shipped segments |
 | Storage | Managed R2 or BYOB S3 | Direct: local, S3, Azure, WebDAV, SFTP |
 
 Cloud incremental/differential are **not** point-in-time recovery. Restore order is: full base, then chain members. Agent files incrementals restore changed paths over a prior full tree.
+
+### PostgreSQL WAL / log shipping
+
+1. Configure Postgres `archive_command` (or a copy job) to drop completed segments into a directory the agent can read.
+2. Set `PG_WAL_ARCHIVE=/path/to/archive` or `database.uri` with `?archive_dir=/path/to/archive`.
+3. Run `backup_type: log` (or `-type log`) on a **postgres** engine after at least one **full** backup for a useful recovery base.
+4. Agent packs **new** 24-hex WAL files into `.wal.tar.gz`, updates `chain.json` (`last_log_pos`), and writes a `kind=log` manifest with time range + notes.
+
+Restore (operator): restore full base → extract WAL segments for `restore_command` / `pg_wal` → set `recovery_target_time` or LSN → start Postgres in recovery.
 
 ## Destinations (direct upload)
 
