@@ -69,7 +69,7 @@ Every successful backup writes a **sidecar catalog** object:
 
 **Supported `backup_type` today:** `full` (default), `schema` / `schema-only`, **`incremental` for the `files` engine only** (mtime/size baseline in `files-baseline.json`), and Oracle **`rman`** / `native` when host tools are present (also via env/URI — see Oracle details).
 
-**Reserved (not implemented yet):** `differential`, `log` (WAL/binlog/trn/PITR). SQL-engine incrementals are not produced yet.
+**Reserved (not implemented yet):** `differential`, `log` (WAL/binlog/trn/PITR). SQL-engine incrementals are not produced yet on the **desktop agent**.
 
 **Restore:**
 
@@ -77,7 +77,20 @@ Every successful backup writes a **sidecar catalog** object:
 - Web UI / API: `POST /api/backups/get` with `{ "key": "…" }` — downloads into work dir; decrypts when encrypted; returns `notes` from the manifest when available.
 - List: `GET /api/backups` omits `.manifest.json` sidecars and includes `chain` summary + `manifest_key` per object.
 
-PITR (point-in-time recovery via native WAL/binlog/transaction logs) is **not** implemented. Recovery model is restore of a full/schema object, then apply with engine tools. Files incrementals restore by extracting changed paths over a prior full tree.
+PITR (point-in-time recovery via native WAL/binlog/transaction logs) is **not** implemented on agent path. Recovery model is restore of a full/schema object, then apply with engine tools. Files incrementals restore by extracting changed paths over a prior full tree.
+
+## Console vs desktop agent
+
+| Capability | Cloud console (Worker) | Desktop agent |
+|------------|------------------------|---------------|
+| Engines | Postgres, MySQL/MariaDB, MongoDB, Redis, Cockroach, Turso (public hosts) | + Oracle (RMAN/expdp), AS/400, files, QuickBooks, etc. (local/private) |
+| Full / schema | Yes | Yes |
+| Incremental | **Table/collection fingerprint** (PG/MySQL/MariaDB/Mongo) | **Files only** (mtime/size baseline) |
+| Differential | Table-level (same engines) | Not implemented |
+| PITR (WAL/binlog/oplog) | **Not implemented** | **Not implemented** |
+| Storage | Managed R2 or BYOB S3 | Direct: local, S3, Azure, WebDAV, SFTP |
+
+Cloud incremental/differential are **not** point-in-time recovery. Restore order is: full base, then chain members. Agent files incrementals restore changed paths over a prior full tree.
 
 ## Destinations (direct upload)
 
