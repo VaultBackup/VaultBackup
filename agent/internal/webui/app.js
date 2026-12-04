@@ -5,9 +5,6 @@
       return r.json().then(function (j) {
         if (!r.ok && j && j.error) throw new Error(j.error);
         return j;
-      }).catch(function () {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return {};
       });
     });
   }
@@ -16,33 +13,26 @@
   var termsVersion = "";
   var termsAlreadyAccepted = false;
 
-  var TYPE_HELP = {
-    full: { tag: "full", cls: "tag-full", text: "Complete logical dump of the database (or full tree for files). Base for any later log/WAL or files-incremental chain." },
-    schema: { tag: "schema", cls: "tag-schema", text: "DDL only — tables, indexes, routines. No row data. Useful for structure-only clones." },
-    incremental: { tag: "incr", cls: "tag-incr", text: "Files engine only: packs paths whose mtime/size changed since the last full (baseline in work_dir). Not SQL table-level and not WAL/binlog PITR." },
-    log: { tag: "log", cls: "tag-log", text: "PostgreSQL WAL archive shipping (PITR foundation). Packs new 24-hex segments from PG_WAL_ARCHIVE or ?archive_dir=. Requires a prior full base; recovery is operator-driven." },
-    wal: { tag: "log", cls: "tag-log", text: "Alias for log — ships new PostgreSQL WAL segments for continuous recovery. Not a standalone dump." },
-    rman: { tag: "rman", cls: "tag-rman", text: "Oracle RMAN via host tools (rman on PATH). Prefer ORACLE_BACKUP=rman or URI ?mode=rman. Physical/backup-set style when configured." }
+  var TYPE_HINT = {
+    full: "Complete dump. Base for later chains.",
+    schema: "Structure only — no row data.",
+    incremental: "Files only: changed paths since last full.",
+    log: "Postgres WAL segments. Needs archive dir + a prior full.",
+    wal: "Postgres WAL segments. Needs archive dir + a prior full.",
+    rman: "Oracle RMAN via host tools."
   };
-
   var TYPES_BY_ENGINE = {
     postgres: ["full", "schema", "log"],
     cockroach: ["full", "schema"],
     mysql: ["full", "schema"],
     mssql: ["full", "schema"],
-    mongodb: ["full"],
-    redis: ["full"],
-    sqlite: ["full"],
+    mongodb: ["full"], redis: ["full"], sqlite: ["full"],
     oracle: ["full", "schema", "rman"],
     files: ["full", "incremental"],
-    quickbooks: ["full"],
-    sage50: ["full"],
-    access: ["full"],
-    as400: ["full"],
-    command: ["full"]
+    quickbooks: ["full"], sage50: ["full"], access: ["full"],
+    as400: ["full"], command: ["full"]
   };
-
-  var URI_PLACEHOLDERS = {
+  var URI_PH = {
     postgres: "postgres://user:pass@127.0.0.1:5432/db?sslmode=disable",
     cockroach: "postgres://user:pass@127.0.0.1:26257/db?sslmode=disable",
     mysql: "mysql://user:pass@127.0.0.1:3306/db",
@@ -52,333 +42,277 @@
     sqlite: "file:/path/to/database.db",
     oracle: "oracle://user:pass@host:1521/ORCL",
     files: "file:/path/to/folder",
-    as400: "as400-ssh://user:pass@ibmi.example.com/MYLIB",
-    command: "pg_dump --format=custom …",
+    as400: "as400-ssh://user@host/MYLIB",
+    command: "pg_dump …",
     quickbooks: "file:/path/to/company.qbw",
     sage50: "file:/path/to/company",
     access: "file:/path/to/db.accdb"
   };
-
-  var URI_HINTS = {
-    postgres: "Prefer 127.0.0.1. For WAL shipping add ?archive_dir=/path or set PG_WAL_ARCHIVE.",
-    oracle: "oracle://user:pass@host:1521/ORCL — use ?mode=rman or ORACLE_BACKUP=rman for RMAN.",
-    as400: "as400-ssh://user@host/LIB1,LIB2 or file:/path/to/lib.savf",
-    files: "Folder path or file:/path — full builds baseline; incremental packs changed files only.",
-    default: "Prefer 127.0.0.1 over localhost for SQL engines. Built-in dumps work without client tools."
+  var URI_HINT = {
+    postgres: "For WAL: ?archive_dir=/path or PG_WAL_ARCHIVE.",
+    oracle: "Add ?mode=rman for RMAN.",
+    as400: "as400-ssh://… or file:/path.savf",
+    files: "Folder path. Full builds the baseline.",
+    default: "Use 127.0.0.1 if localhost resolves to IPv6."
   };
 
   function toast(msg, ok) {
     var t = $("toast");
     if (!t) return;
     t.textContent = msg;
-    t.className = "toast show " + (ok ? "ok" : "err");
-    setTimeout(function () { t.className = "toast"; }, 3200);
+    t.className = "toast " + (ok ? "ok" : "bad");
+    setTimeout(function () { t.className = "toast hidden"; }, 2800);
   }
 
   function setStep(n) {
-    document.querySelectorAll(".wizard-step").forEach(function (el) {
-      el.classList.toggle("active", Number(el.getAttribute("data-step")) === n);
+    document.querySelectorAll(".step").forEach(function (b) {
+      var s = Number(b.getAttribute("data-step"));
+      b.classList.toggle("on", s === n);
+      b.classList.toggle("done", s < n);
     });
-    document.querySelectorAll("#wizard-steps span").forEach(function (sp) {
-      sp.classList.toggle("on", Number(sp.getAttribute("data-step")) === n);
+    document.querySelectorAll(".panel").forEach(function (p) {
+      p.classList.toggle("on", p.getAttribute("data-panel") === String(n));
     });
-    if (n === 4) fillReview();
+    if (n === 4) {
+      fillReview();
+      refreshReviewProbeMsg();
+    }
   }
 
-  function allowedTypes(engine) {
-    return TYPES_BY_ENGINE[engine] || ["full"];
-  }
+  document.querySelectorAll(".step").forEach(function (b) {
+    b.addEventListener("click", function () {
+      setStep(Number(b.getAttribute("data-step")));
+    });
+  });
 
   function refreshBackupTypes() {
     var engine = ($("db_type") && $("db_type").value) || "postgres";
     var sel = $("backup_type");
     if (!sel) return;
-    var allowed = allowedTypes(engine);
+    var allowed = TYPES_BY_ENGINE[engine] || ["full"];
     var prev = sel.value;
+    var labels = { full: "Full", schema: "Schema only", incremental: "Incremental", log: "Log / WAL", wal: "Log / WAL", rman: "RMAN" };
     sel.innerHTML = "";
-    var labels = {
-      full: "Full",
-      schema: "Schema only",
-      incremental: "Incremental (files only)",
-      log: "Log / WAL (Postgres PITR)",
-      wal: "Log / WAL (Postgres PITR)",
-      rman: "RMAN (Oracle host tools)"
-    };
     allowed.forEach(function (t) {
-      var opt = document.createElement("option");
-      opt.value = t;
-      opt.textContent = labels[t] || t;
-      sel.appendChild(opt);
+      var o = document.createElement("option");
+      o.value = t; o.textContent = labels[t] || t;
+      sel.appendChild(o);
     });
-    if (allowed.indexOf(prev) >= 0) sel.value = prev;
-    else sel.value = allowed[0];
-    refreshTypeHelp();
-    refreshUriHints();
+    sel.value = allowed.indexOf(prev) >= 0 ? prev : allowed[0];
+    refreshTypeHint();
+    refreshUriHint();
   }
-
-  function refreshTypeHelp() {
+  function refreshTypeHint() {
     var bt = ($("backup_type") && $("backup_type").value) || "full";
-    var help = TYPE_HELP[bt] || TYPE_HELP.full;
-    var el = $("type-help");
-    if (el) {
-      el.innerHTML = '<span class="tag ' + help.cls + '">' + help.tag + "</span>" + help.text;
-    }
-    var callout = $("wal-callout");
-    if (callout) {
-      var show = (bt === "log" || bt === "wal");
-      callout.classList.toggle("show", show);
-    }
+    var el = $("type-hint");
+    if (el) el.textContent = TYPE_HINT[bt] || "";
   }
-
-  function refreshUriHints() {
+  function refreshUriHint() {
     var engine = ($("db_type") && $("db_type").value) || "postgres";
     var ta = $("db_uri");
-    if (ta && !ta.value.trim()) {
-      ta.placeholder = URI_PLACEHOLDERS[engine] || URI_PLACEHOLDERS.postgres;
-    }
-    var hint = $("uri-hint");
-    if (hint) hint.textContent = URI_HINTS[engine] || URI_HINTS.default;
+    if (ta && !ta.value.trim()) ta.placeholder = URI_PH[engine] || URI_PH.postgres;
+    var h = $("uri-hint");
+    if (h) h.textContent = URI_HINT[engine] || URI_HINT.default;
   }
 
   if ($("db_type")) {
     $("db_type").addEventListener("change", function () {
       probeState.db = false;
-      if ($("db-probe-msg")) $("db-probe-msg").textContent = "Test the connection so we know this machine can reach the database.";
+      if ($("db-probe-msg")) $("db-probe-msg").textContent = "Not tested yet.";
       refreshBackupTypes();
     });
   }
-  if ($("backup_type")) {
-    $("backup_type").addEventListener("change", refreshTypeHelp);
-  }
+  if ($("backup_type")) $("backup_type").addEventListener("change", refreshTypeHint);
 
-  var DEST_FIELDS = {
-    local: [
-      { id: "local_dir", label: "Local directory", placeholder: "/var/backups/vaultbackup" }
-    ],
-    s3: [
-      { id: "s3_endpoint", label: "Endpoint (optional for AWS)", placeholder: "https://s3.amazonaws.com" },
-      { id: "s3_region", label: "Region", placeholder: "us-east-1" },
-      { id: "s3_bucket", label: "Bucket", placeholder: "my-backups" },
-      { id: "s3_prefix", label: "Prefix", placeholder: "agent/" },
-      { id: "s3_access_key", label: "Access key", placeholder: "" },
-      { id: "s3_secret_key", label: "Secret key", placeholder: "", type: "password" }
-    ],
-    azure: [
-      { id: "azure_account", label: "Storage account", placeholder: "" },
-      { id: "azure_container", label: "Container", placeholder: "backups" },
-      { id: "azure_key", label: "Account key", placeholder: "", type: "password" },
-      { id: "azure_prefix", label: "Prefix", placeholder: "agent/" }
-    ],
-    webdav: [
-      { id: "webdav_url", label: "WebDAV URL", placeholder: "https://nextcloud.example/remote.php/dav/files/user/Backups" },
-      { id: "webdav_user", label: "Username", placeholder: "" },
-      { id: "webdav_password", label: "Password / app password", placeholder: "", type: "password" }
-    ],
-    sftp: [
-      { id: "sftp_host", label: "Host", placeholder: "sftp.example.com" },
-      { id: "sftp_user", label: "User", placeholder: "" },
-      { id: "sftp_password", label: "Password (or leave blank for key)", placeholder: "", type: "password" },
-      { id: "sftp_key_file", label: "Private key path", placeholder: "/home/user/.ssh/id_rsa" },
-      { id: "sftp_path", label: "Remote path", placeholder: "/backups" }
-    ]
-  };
-
-  function renderDestFields() {
-    var mode = ($("dest_mode") && $("dest_mode").value) || "local";
-    var host = $("dest-fields");
-    if (!host) return;
-    host.innerHTML = "";
-    (DEST_FIELDS[mode] || []).forEach(function (f) {
-      var div = document.createElement("div");
-      div.className = "field";
-      div.innerHTML =
-        '<label for="' + f.id + '">' + f.label + "</label>" +
-        '<input id="' + f.id + '" type="' + (f.type || "text") + '" placeholder="' + (f.placeholder || "") + '" autocomplete="off"/>';
-      host.appendChild(div);
-    });
-    var wrap = $("sftp_insecure_wrap");
-    if (wrap) wrap.style.display = mode === "sftp" ? "" : "none";
-  }
-
-  if ($("dest_mode")) {
-    $("dest_mode").addEventListener("change", function () {
-      probeState.dest = false;
-      if ($("dest-probe-msg")) $("dest-probe-msg").textContent = "Probe writes a tiny object to verify credentials.";
-      renderDestFields();
-    });
-  }
-
-  if ($("next-1")) $("next-1").addEventListener("click", function () {
-    if (!termsAlreadyAccepted && $("terms_accepted") && !$("terms_accepted").checked) {
-      toast("Please accept the EULA to continue", false);
+  $("next-1").addEventListener("click", function () {
+    if (!termsAlreadyAccepted && !$("terms_accept").checked) {
+      toast("Accept the license to continue", false);
       return;
     }
     setStep(2);
   });
-  if ($("next-2")) $("next-2").addEventListener("click", function () {
-    if (!probeState.db) {
-      toast("Test the database connection first", false);
-      return;
-    }
+  $("next-2").addEventListener("click", function () {
+    if (!probeState.db) { toast("Test the database first", false); return; }
     setStep(3);
   });
-  if ($("next-3")) $("next-3").addEventListener("click", function () {
-    if (!probeState.dest) {
-      toast("Test the destination connection first", false);
-      return;
-    }
+  $("next-3").addEventListener("click", function () {
+    if (!probeState.dest) { toast("Test the destination first", false); return; }
     setStep(4);
   });
-  if ($("back-2")) $("back-2").addEventListener("click", function () { setStep(1); });
-  if ($("back-3")) $("back-3").addEventListener("click", function () { setStep(2); });
-  if ($("back-4")) $("back-4").addEventListener("click", function () { setStep(3); });
+  $("back-2").addEventListener("click", function () { setStep(1); });
+  $("back-3").addEventListener("click", function () { setStep(2); });
+  $("back-4").addEventListener("click", function () { setStep(3); });
 
-  function bodyFromForm() {
-    var dest = { mode: ($("dest_mode") && $("dest_mode").value) || "local" };
-    var mode = dest.mode;
-    (DEST_FIELDS[mode] || []).forEach(function (f) {
-      var el = $(f.id);
-      if (el) dest[f.id] = el.value.trim();
+  function toggleDest() {
+    var mode = $("dest_mode").value;
+    ["local", "s3", "azure", "webdav", "sftp"].forEach(function (k) {
+      var el = document.getElementById("dest-" + k);
+      if (el) el.classList.toggle("on", k === mode);
     });
-    if ($("sftp_insecure")) dest.sftp_insecure = !!$("sftp_insecure").checked;
-
-    return {
-      terms_accepted: termsAlreadyAccepted || !!($("terms_accepted") && $("terms_accepted").checked),
-      terms_version: termsVersion,
-      name: ($("agent_name") && $("agent_name").value.trim()) || "",
-      license: { token: ($("license_token") && $("license_token").value.trim()) || "" },
-      database: {
-        type: ($("db_type") && $("db_type").value) || "postgres",
-        uri: ($("db_uri") && $("db_uri").value.trim()) || "",
-        backup_type: ($("backup_type") && $("backup_type").value) || "full",
-        use_vss: !!($("use_vss") && $("use_vss").checked),
-        prefer_native_tools: !!($("prefer_native") && $("prefer_native").checked)
-      },
-      destination: dest
-    };
   }
+  $("dest_mode").addEventListener("change", function () {
+    toggleDest();
+    probeState.dest = false;
+    refreshReviewProbeMsg();
+  });
+  toggleDest();
+  refreshBackupTypes();
 
-  function fillReview() {
-    var b = bodyFromForm();
-    var el = $("review-summary");
+  function refreshReviewProbeMsg() {
+    var el = $("review-probe-msg");
     if (!el) return;
-    var lines = [
-      "Name: " + (b.name || "(unnamed)"),
-      "Engine: " + b.database.type + " · type=" + b.database.backup_type,
-      "URI: " + (b.database.uri ? "set" : "missing"),
-      "Destination: " + b.destination.mode,
-      "EULA: " + (b.terms_accepted ? "accepted" : "not accepted")
-    ];
-    if (b.database.backup_type === "log" || b.database.backup_type === "wal") {
-      lines.push("Note: log/WAL shipping needs PG_WAL_ARCHIVE or ?archive_dir= and a prior full base.");
-    }
-    if (b.database.backup_type === "incremental") {
-      lines.push("Note: files incremental needs a prior full to establish baseline.");
-    }
-    el.textContent = lines.join(" · ");
+    var parts = [];
+    if (!probeState.db) parts.push("database");
+    if (!probeState.dest) parts.push("destination");
+    el.textContent = parts.length ? "Still need to test: " + parts.join(" and ") + "." : "Ready to save.";
   }
 
   function runDbTest(btn) {
-    var uri = $("db_uri") && $("db_uri").value.trim();
-    if (!uri) { toast("Connection URI is required", false); return; }
-    if (btn) btn.disabled = true;
+    if (!$("db_uri").value.trim()) { toast("Connection required", false); return; }
+    btn.disabled = true;
     api("/api/test-db", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: $("db_type").value, uri: uri })
+      body: JSON.stringify({ type: $("db_type").value, uri: $("db_uri").value.trim() })
     }).then(function (j) {
-      if (j.ok) {
-        probeState.db = true;
-        if ($("db-probe-msg")) $("db-probe-msg").textContent = j.detail || "Database is reachable.";
-        toast("Database is reachable", true);
-      } else {
-        probeState.db = false;
-        if ($("db-probe-msg")) $("db-probe-msg").textContent = j.detail || "Database test failed";
-        toast(j.detail || "Database test failed", false);
-      }
+      probeState.db = !!j.ok;
+      if ($("db-probe-msg")) $("db-probe-msg").textContent = j.ok ? (j.detail || "OK") : (j.detail || "Failed");
+      toast(j.ok ? "OK" : (j.detail || "Failed"), !!j.ok);
+      refreshReviewProbeMsg();
     }).catch(function (e) {
       probeState.db = false;
       if ($("db-probe-msg")) $("db-probe-msg").textContent = String(e.message || e);
       toast(String(e.message || e), false);
-    }).then(function () { if (btn) btn.disabled = false; });
+    }).then(function () { btn.disabled = false; });
   }
-
   function runDestTest(btn) {
-    if (btn) btn.disabled = true;
+    btn.disabled = true;
     api("/api/test-dest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(bodyFromForm().destination)
     }).then(function (j) {
-      if (j.ok) {
-        probeState.dest = true;
-        if ($("dest-probe-msg")) $("dest-probe-msg").textContent = j.detail || "Destination is ready.";
-        toast("Destination is ready", true);
-      } else {
-        probeState.dest = false;
-        if ($("dest-probe-msg")) $("dest-probe-msg").textContent = j.detail || "Destination test failed";
-        toast(j.detail || "Destination test failed", false);
-      }
+      probeState.dest = !!j.ok;
+      if ($("dest-probe-msg")) $("dest-probe-msg").textContent = j.ok ? (j.detail || "OK") : (j.detail || "Failed");
+      toast(j.ok ? "OK" : (j.detail || "Failed"), !!j.ok);
+      refreshReviewProbeMsg();
     }).catch(function (e) {
       probeState.dest = false;
       if ($("dest-probe-msg")) $("dest-probe-msg").textContent = String(e.message || e);
       toast(String(e.message || e), false);
-    }).then(function () { if (btn) btn.disabled = false; });
+    }).then(function () { btn.disabled = false; });
+  }
+  $("btn-test-db").addEventListener("click", function () { runDbTest($("btn-test-db")); });
+  $("btn-test-dest").addEventListener("click", function () { runDestTest($("btn-test-dest")); });
+  if ($("btn-review-test-db")) $("btn-review-test-db").addEventListener("click", function () { runDbTest($("btn-review-test-db")); });
+  if ($("btn-review-test-dest")) $("btn-review-test-dest").addEventListener("click", function () { runDestTest($("btn-review-test-dest")); });
+
+  function bodyFromForm() {
+    return {
+      terms_accepted: termsAlreadyAccepted || !!$("terms_accept").checked,
+      terms_version: termsVersion,
+      name: $("name").value.trim(),
+      schedule: $("schedule").value.trim() || "0 3 * * *",
+      retention: Number($("retention").value) || 14,
+      license: { token: $("token").value.trim() },
+      database: {
+        type: $("db_type").value,
+        uri: $("db_uri").value.trim(),
+        backup_type: $("backup_type").value
+      },
+      destination: {
+        mode: $("dest_mode").value,
+        local_dir: $("local_dir") ? $("local_dir").value.trim() : "",
+        s3_endpoint: $("s3_endpoint") ? $("s3_endpoint").value.trim() : "",
+        s3_region: $("s3_region") ? $("s3_region").value.trim() : "",
+        s3_bucket: $("s3_bucket") ? $("s3_bucket").value.trim() : "",
+        s3_prefix: $("s3_prefix") ? $("s3_prefix").value.trim() : "",
+        s3_access_key: $("s3_access_key") ? $("s3_access_key").value.trim() : "",
+        s3_secret_key: $("s3_secret_key") ? $("s3_secret_key").value.trim() : "",
+        azure_account: $("azure_account") ? $("azure_account").value.trim() : "",
+        azure_container: $("azure_container") ? $("azure_container").value.trim() : "",
+        azure_key: $("azure_key") ? $("azure_key").value.trim() : "",
+        azure_prefix: $("azure_prefix") ? $("azure_prefix").value.trim() : "",
+        webdav_url: $("webdav_url") ? $("webdav_url").value.trim() : "",
+        webdav_user: $("webdav_user") ? $("webdav_user").value.trim() : "",
+        webdav_password: $("webdav_password") ? $("webdav_password").value.trim() : "",
+        sftp_host: $("sftp_host") ? $("sftp_host").value.trim() : "",
+        sftp_user: $("sftp_user") ? $("sftp_user").value.trim() : "",
+        sftp_password: $("sftp_password") ? $("sftp_password").value.trim() : "",
+        sftp_key_file: $("sftp_key_file") ? $("sftp_key_file").value.trim() : "",
+        sftp_path: $("sftp_path") ? $("sftp_path").value.trim() : "",
+        sftp_insecure: !!($("sftp_insecure") && $("sftp_insecure").checked)
+      },
+      security: { encrypt: !!$("encrypt").checked }
+    };
   }
 
-  if ($("btn-test-db")) $("btn-test-db").addEventListener("click", function () { runDbTest($("btn-test-db")); });
-  if ($("btn-test-dest")) $("btn-test-dest").addEventListener("click", function () { runDestTest($("btn-test-dest")); });
+  function fillReview() {
+    var b = bodyFromForm();
+    $("review").textContent =
+      "Name: " + (b.name || "(unnamed)") + "\n" +
+      "Schedule: " + b.schedule + "\n" +
+      "DB: " + b.database.type + " / " + b.database.backup_type + (b.database.uri ? " / URI set" : " / URI missing") + "\n" +
+      "Dest: " + b.destination.mode + "\n" +
+      "Encrypt: " + b.security.encrypt + "\n" +
+      "License: " + (b.terms_accepted ? "accepted" : "pending");
+  }
 
-  if ($("btn-save")) $("btn-save").addEventListener("click", function () {
-    if (!termsAlreadyAccepted && $("terms_accepted") && !$("terms_accepted").checked) {
-      toast("Accept the EULA on step 1 before saving", false);
-      setStep(1);
-      return;
+  $("btn-save").addEventListener("click", function () {
+    if (!termsAlreadyAccepted && !$("terms_accept").checked) {
+      toast("Accept the license on step 1", false); setStep(1); return;
     }
-    if (!probeState.db) { toast("Test the database connection first", false); setStep(2); return; }
-    if (!probeState.dest) { toast("Test the destination connection first", false); setStep(3); return; }
+    if (!probeState.db) { toast("Test the database first", false); setStep(2); return; }
+    if (!probeState.dest) { toast("Test the destination first", false); setStep(3); return; }
     api("/api/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(bodyFromForm())
     }).then(function (j) {
-      toast(j.ok !== false ? "Configuration saved" : (j.error || "Save failed"), j.ok !== false);
-      if ($("license_token")) $("license_token").value = "";
+      toast(j.ok ? "Saved" : "Save failed", !!j.ok);
+      $("token").value = "";
       return refreshStatus();
     }).catch(function (e) { toast(String(e.message || e), false); });
   });
 
-  if ($("btn-run")) $("btn-run").addEventListener("click", function () {
+  $("btn-license").addEventListener("click", function () {
+    api("/api/test-license", { method: "POST" }).then(function (j) {
+      toast(j.allowed || j.ok ? "License OK" : (j.reason || "License check failed"), !!(j.allowed || j.ok));
+      return refreshStatus();
+    }).catch(function (e) { toast(String(e.message || e), false); });
+  });
+
+  $("btn-run").addEventListener("click", function () {
     api("/api/run-once", { method: "POST" }).then(function () {
-      toast("Backup started", true);
+      toast("Started", true);
       setTimeout(refreshHistory, 1500);
     }).catch(function (e) { toast(String(e.message || e), false); });
   });
 
   function refreshStatus() {
     return api("/api/status").then(function (j) {
+      if ($("status")) $("status").textContent = JSON.stringify(j, null, 2);
       var pill = $("status-pill");
-      var body = $("status-body");
-      if (j.licenseOk || j.allowed) {
-        if (pill) { pill.textContent = "License OK"; pill.className = "status-pill ok"; }
+      if (j.licenseOk) {
+        pill.textContent = "License OK";
+        pill.className = "badge ok";
       } else {
-        var reason = j.licenseReason || j.reason || "License";
-        if (pill) {
-          pill.textContent = reason;
-          pill.className = "status-pill " + (reason.toLowerCase().indexOf("bound") >= 0 ? "warn" : "err");
-        }
+        pill.textContent = j.licenseReason || "License";
+        pill.className = "badge";
       }
-      if (body) {
-        var parts = [];
-        if (j.name) parts.push("Agent: " + j.name);
-        if (j.version) parts.push("v" + j.version);
-        if (j.database && j.database.type) parts.push("DB: " + j.database.type);
-        if (j.destination && j.destination.mode) parts.push("Dest: " + j.destination.mode);
-        body.textContent = parts.length ? parts.join(" · ") : JSON.stringify(j);
-      }
-      if (j.termsAccepted || j.terms_accepted) {
+      if ($("kpi-lic")) $("kpi-lic").textContent = j.licenseOk ? "OK" : (j.licenseReason || "—");
+      if ($("kpi-db")) $("kpi-db").textContent = (j.database && j.database.ok) ? "Reachable" : "—";
+      if ($("kpi-sch")) $("kpi-sch").textContent = j.name ? (j.complete ? "Configured" : "Incomplete") : "—";
+      if (j.termsAccepted) {
         termsAlreadyAccepted = true;
-        if ($("terms_accepted")) $("terms_accepted").checked = true;
+        var note = $("terms-note");
+        if (note) {
+          note.textContent = "Accepted (v" + (j.termsVersion || termsVersion || "?") + ").";
+          note.classList.remove("hidden");
+        }
+        var wrap = $("terms-accept-wrap");
+        if (wrap) wrap.classList.add("hidden");
+        if ($("terms_accept")) $("terms_accept").checked = true;
       }
     }).catch(function () {});
   }
@@ -386,161 +320,125 @@
   function loadTerms() {
     return api("/api/terms").then(function (j) {
       termsVersion = j.version || j.terms_version || "";
-      var box = $("eula-text");
-      if (box) box.textContent = j.text || j.terms || "See console for license terms.";
+      var box = $("terms-text");
+      if (box) box.textContent = j.text || j.terms || "See console for terms.";
       if (j.accepted || j.terms_accepted) {
         termsAlreadyAccepted = true;
-        if ($("terms_accepted")) $("terms_accepted").checked = true;
+        var note = $("terms-note");
+        if (note) {
+          note.textContent = "Accepted (v" + (termsVersion || "?") + ").";
+          note.classList.remove("hidden");
+        }
+        var wrap = $("terms-accept-wrap");
+        if (wrap) wrap.classList.add("hidden");
+        if ($("terms_accept")) $("terms_accept").checked = true;
       }
     }).catch(function () {
-      var box = $("eula-text");
-      if (box) box.textContent = "Could not load terms. You can still proceed after accepting below.";
+      var box = $("terms-text");
+      if (box) box.textContent = "Could not load terms.";
     });
-  }
-
-  function fmtSize(n) {
-    if (n == null || isNaN(n)) return "—";
-    if (n < 1024) return n + " B";
-    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
-    return (n / 1048576).toFixed(1) + " MB";
-  }
-
-  function kindBadge(kind) {
-    if (!kind) return "";
-    var k = String(kind).toLowerCase();
-    return '<span class="badge-kind ' + k + '">' + k + "</span>";
   }
 
   function refreshHistory() {
     return api("/api/history").then(function (j) {
-      var tb = $("history-body");
-      if (!tb) return;
+      var el = $("history");
+      if (!el) return;
       var items = j.history || j.items || [];
-      if (!items.length) {
-        tb.innerHTML = '<tr><td colspan="5" class="hint">No runs yet</td></tr>';
-        return;
-      }
-      tb.innerHTML = items.slice(0, 12).map(function (h) {
-        var when = h.finished || h.Finished || h.started || h.Started || h.at || "";
-        if (when && when.length > 19) when = when.slice(0, 19).replace("T", " ");
-        var typ = h.type || h.Type || "—";
-        var st = h.status || h.Status || h.code || "";
-        var size = fmtSize(h.size_bytes != null ? h.size_bytes : h.SizeBytes);
-        var msg = h.message || h.Message || h.error || h.Error || "";
-        return "<tr><td>" + when + "</td><td>" + typ + "</td><td>" + st + "</td><td>" + size + "</td><td>" + msg + "</td></tr>";
-      }).join("");
+      if (!items.length) { el.textContent = "No runs yet."; return; }
+      el.textContent = items.slice(0, 8).map(function (h) {
+        return (h.at || h.time || "") + "  " + (h.status || h.code || "") + "  " + (h.detail || h.message || "");
+      }).join("\n");
     }).catch(function () {});
   }
 
-  function refreshBackups() {
+  function refreshStorage() {
     return api("/api/backups").then(function (j) {
-      var tb = $("backups-body");
-      if (!tb) return;
+      var list = $("storage-list");
+      var mode = $("storage-mode");
+      if (mode) mode.textContent = j.mode ? ("Mode: " + j.mode) : "";
       var objs = j.objects || j.backups || [];
+      if (!list) return;
       if (!objs.length) {
-        tb.innerHTML = '<tr><td colspan="5" class="hint">No objects listed yet</td></tr>';
+        list.className = "hist-empty";
+        list.textContent = "Empty.";
         return;
       }
-      tb.innerHTML = "";
+      list.className = "";
+      list.innerHTML = "";
       objs.forEach(function (o) {
+        var row = document.createElement("div");
+        row.className = "backup-row";
         var key = o.key || o.Key || "";
         var size = o.size != null ? o.size : o.Size;
-        var mod = o.modTime || o.ModTime || o.mtime || "";
-        if (mod && mod.length > 19) mod = mod.slice(0, 19).replace("T", " ");
-        var kind = o.kind || o.Kind || (o.chain && o.chain.kind) || "";
-        var tr = document.createElement("tr");
-        tr.innerHTML =
-          "<td style=\"word-break:break-all\">" + key + "</td>" +
-          "<td>" + kindBadge(kind) + "</td>" +
-          "<td>" + fmtSize(size) + "</td>" +
-          "<td>" + mod + "</td>" +
-          '<td class="actions"></td>';
-        var acts = tr.querySelector(".actions");
+        var meta = document.createElement("div");
+        meta.innerHTML = "<div>" + key + "</div><div class=\"meta\">" + (size != null ? (Math.round(size / 1024) + " KB") : "") + (o.modTime ? " · " + o.modTime : "") + "</div>";
+        var acts = document.createElement("div");
+        acts.className = "backup-actions";
         var btnR = document.createElement("button");
-        btnR.type = "button";
-        btnR.className = "btn btn-ghost";
-        btnR.textContent = "Restore";
+        btnR.type = "button"; btnR.className = "btn btn-ghost"; btnR.textContent = "Restore";
         btnR.onclick = function () {
-          api("/api/backups/get", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key: key })
-          }).then(function (res) {
-            var note = (res && res.notes) ? (" — " + res.notes) : "";
-            toast("Restore finished" + note, true);
-          }).catch(function (e) { toast(String(e.message || e), false); });
-        };
-        var btnD = document.createElement("button");
-        btnD.type = "button";
-        btnD.className = "btn btn-ghost";
-        btnD.textContent = "Delete";
-        btnD.onclick = function () {
-          if (!confirm("Delete " + key + "?")) return;
-          api("/api/backups/delete", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key: key })
-          }).then(function () { toast("Deleted", true); return refreshBackups(); })
+          api("/api/backups/get", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: key }) })
+            .then(function () { toast("Restore started", true); })
             .catch(function (e) { toast(String(e.message || e), false); });
         };
-        acts.appendChild(btnR);
-        acts.appendChild(btnD);
-        tb.appendChild(tr);
+        var btnD = document.createElement("button");
+        btnD.type = "button"; btnD.className = "btn btn-ghost"; btnD.textContent = "Delete";
+        btnD.onclick = function () {
+          if (!confirm("Delete " + key + "?")) return;
+          api("/api/backups/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: key }) })
+            .then(function () { toast("Deleted", true); return refreshStorage(); })
+            .catch(function (e) { toast(String(e.message || e), false); });
+        };
+        acts.appendChild(btnR); acts.appendChild(btnD);
+        row.appendChild(meta); row.appendChild(acts);
+        list.appendChild(row);
       });
     }).catch(function (e) {
-      var tb = $("backups-body");
-      if (tb) tb.innerHTML = '<tr><td colspan="5" class="hint">Could not list: ' + (e.message || e) + "</td></tr>";
+      var list = $("storage-list");
+      if (list) { list.className = "hist-empty"; list.textContent = "List failed: " + (e.message || e); }
     });
   }
 
-  if ($("btn-refresh-backups")) {
-    $("btn-refresh-backups").addEventListener("click", function () { refreshBackups(); });
-  }
+  var btnStor = $("btn-refresh-storage");
+  if (btnStor) btnStor.addEventListener("click", function () { refreshStorage(); });
 
   api("/api/config").then(function (c) {
     if (!c) return;
-    if (c.name && $("agent_name")) $("agent_name").value = c.name;
+    if (c.name) $("name").value = c.name;
+    if (c.schedule) $("schedule").value = c.schedule;
+    if (c.retention) $("retention").value = c.retention;
     if (c.database) {
-      if (c.database.type && $("db_type")) $("db_type").value = c.database.type;
-      if (c.database.uri && $("db_uri")) $("db_uri").value = c.database.uri;
+      if (c.database.type) $("db_type").value = c.database.type;
+      if (c.database.uri) $("db_uri").value = c.database.uri;
       refreshBackupTypes();
-      if (c.database.backup_type && $("backup_type")) {
+      if (c.database.backup_type) {
         try { $("backup_type").value = c.database.backup_type; } catch (e) {}
+        refreshTypeHint();
       }
-      if ($("use_vss") && typeof c.database.use_vss === "boolean") $("use_vss").checked = !!c.database.use_vss;
-      if ($("prefer_native") && typeof c.database.prefer_native_tools === "boolean") {
-        $("prefer_native").checked = !!c.database.prefer_native_tools;
-      }
-      refreshTypeHelp();
     }
     if (c.destination) {
-      if (c.destination.mode && $("dest_mode")) $("dest_mode").value = c.destination.mode;
-      renderDestFields();
-      Object.keys(c.destination).forEach(function (k) {
-        if ($(k) && c.destination[k] != null && k !== "mode" && k !== "sftp_insecure") {
-          $(k).value = c.destination[k];
-        }
+      if (c.destination.mode) $("dest_mode").value = c.destination.mode;
+      ["local_dir","s3_endpoint","s3_region","s3_bucket","s3_prefix","s3_access_key","azure_account","azure_container","azure_prefix","webdav_url","webdav_user","sftp_host","sftp_user","sftp_path","sftp_key_file"].forEach(function (k) {
+        if (c.destination[k] != null && $(k)) $(k).value = c.destination[k];
       });
       if ($("sftp_insecure") && typeof c.destination.sftp_insecure === "boolean") {
         $("sftp_insecure").checked = !!c.destination.sftp_insecure;
       }
-    } else {
-      renderDestFields();
+      toggleDest();
     }
-    if (c.terms_accepted && c.terms_version) {
+    if (c.security && typeof c.security.encrypt === "boolean") $("encrypt").checked = !!c.security.encrypt;
+    if (c.terms_accepted && c.terms_version && c.terms_version === termsVersion) {
       termsAlreadyAccepted = true;
-      if ($("terms_accepted")) $("terms_accepted").checked = true;
     }
-  }).catch(function () { renderDestFields(); refreshBackupTypes(); });
+  }).catch(function () {});
 
-  refreshBackupTypes();
-  renderDestFields();
   loadTerms();
   refreshStatus();
   refreshHistory();
-  refreshBackups();
+  refreshStorage();
   setInterval(function () {
     refreshStatus();
     refreshHistory();
-  }, 10000);
+    refreshStorage();
+  }, 8000);
 })();
