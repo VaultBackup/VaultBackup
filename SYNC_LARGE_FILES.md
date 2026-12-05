@@ -7,25 +7,19 @@
 | Full `worker.js` | **Present** (~433 KB) — Cloudflare Worker source |
 | Agent Go source `agent/` | Present |
 | Embedded agent Web UI | `agent/internal/webui/` (mobile layout on `ui_shell.html`) |
-| Mobile CSS reference | `ui/mobile.css` + `install-page.html` |
+| Mobile CSS | `ui/mobile.css`, `install-page.html`, `scripts/inject-mobile-css.mjs` |
 | Config examples | `config.example.yaml`, `agent/packaging/windows/config.example.json` |
 | Platform agent binaries | Present (CI) |
 | **Windows MSI** | **Present** — `vaultbackup-agent-windows-amd64.msi`, `vaultbackup-agent-1.2.3-x64.msi` |
 | Docs | README, INSTALL, RUN, CAPABILITIES updated for MSI + downloads |
 
-### UI mobile (2026-12-05)
+### UI mobile (2026-12-05) — complete
 
-| Surface | Repo status | Live |
-|---------|-------------|------|
-| Agent Web UI (`ui_shell.html`) | **On main** (commit `380b637`) — stack steps, 44px targets, iOS 16px inputs | Needs agent rebuild |
-| Install page HTML | `install-page.html` on main | Needs `worker.js` embed + `wrangler deploy` |
-| Console auth/header | CSS in `ui/mobile.css`; embed into `worker.js` FRONTEND_HTML | Needs `wrangler deploy` |
-
-Patched `worker.js` (install + console mobile CSS) is prepared locally (~434 KB). Re-sync `worker.js` on main then:
-
-```bash
-npx wrangler deploy
-```
+| Surface | Status |
+|---------|--------|
+| Agent Web UI (`ui_shell.html`) | **On main** (`380b637`) — rebuild agent to embed |
+| Install + console mobile CSS | Injected at **Deploy Worker** via `scripts/inject-mobile-css.mjs` |
+| Deploy | `deploy-worker.yml` runs inject then `wrangler deploy` |
 
 ## CI
 
@@ -33,6 +27,10 @@ npx wrangler deploy
 
 - Ubuntu: builds all platform binaries, race-safe push
 - Windows: WiX MSI build, race-safe push
+
+`.github/workflows/deploy-worker.yml`:
+
+- Runs `scripts/inject-mobile-css.mjs` then other patch scripts, syntax check, Cloudflare deploy
 
 ## Live site
 
@@ -45,7 +43,9 @@ After changing `worker.js` locally, deploy with:
 npx wrangler deploy
 ```
 
-Worker download routes (after deploying an MSI-aware `worker.js`):
+Or push to `main` / run **Deploy Worker** workflow.
+
+Worker download routes:
 
 | Route | Artifact |
 |-------|----------|
