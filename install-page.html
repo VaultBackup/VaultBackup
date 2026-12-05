@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Install VaultBackup Agent</title>
+<meta name="description" content="Download the VaultBackup desktop agent. Back up office databases to your own S3, B2, Wasabi, Azure, or local disk.">
+<meta name="theme-color" content="#0a1018">
+<link rel="canonical" href="https://backup.enadoctemp.workers.dev/install">
+<meta property="og:title" content="Install VaultBackup Agent">
+<meta property="og:description" content="Desktop agent for private databases. Bytes stay on your storage.">
+<meta property="og:image" content="https://backup.enadoctemp.workers.dev/og.svg">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2322c55e'/><text x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='800' font-size='12' fill='%23052e16'>VB</text></svg>">
+<style>
+:root {
+  --bg: #0a1018;
+  --text: #e8eef6;
+  --muted: #8b9bb0;
+  --line: rgba(148,163,184,.12);
+  --brand: #22c55e;
+  --brand-d: #16a34a;
+  --soft: rgba(34,197,94,.1);
+  --card: #0f1724;
+}
+* { box-sizing: border-box; }
+html { -webkit-font-smoothing: antialiased; }
+body {
+  margin: 0;
+  color: var(--text);
+  font: 15px/1.5 "Inter", ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  background: var(--bg);
+}
+a { color: var(--brand); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 720px; margin: 0 auto; padding: 28px 20px 64px; }
+header {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 16px; margin-bottom: 36px; padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.02em; color: #fff; }
+.brand span { color: var(--muted); font-weight: 500; margin-left: 8px; font-size: 13px; }
+nav { display: flex; gap: 16px; font-size: 13px; }
+nav a { color: var(--muted); text-decoration: none; }
+nav a:hover { color: #fff; }
+h1 {
+  margin: 0 0 10px; font-size: 28px; line-height: 1.2;
+  font-weight: 700; letter-spacing: -0.03em; color: #fff;
+}
+.lead { margin: 0 0 28px; color: var(--muted); font-size: 15px; max-width: 36em; }
+h2 {
+  margin: 0 0 14px; font-size: 13px; font-weight: 600;
+  letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
+}
+section { margin-bottom: 36px; }
+.dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.dl a {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 14px 16px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--line);
+  color: var(--text); text-decoration: none;
+  transition: border-color .15s, background .15s;
+}
+.dl a:hover { border-color: rgba(34,197,94,.4); background: #121c2c; text-decoration: none; }
+.dl a strong { font-size: 14px; font-weight: 650; color: #fff; }
+.dl a span { font-size: 12px; color: var(--muted); }
+ol.setup {
+  margin: 0; padding: 0; list-style: none; counter-reset: s;
+}
+ol.setup li {
+  counter-increment: s;
+  display: grid; grid-template-columns: 24px 1fr; gap: 12px;
+  padding: 10px 0; border-bottom: 1px solid var(--line);
+  font-size: 14px; color: #d1dae6;
+}
+ol.setup li:last-child { border-bottom: 0; }
+ol.setup li::before {
+  content: counter(s);
+  width: 24px; height: 24px; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #86efac;
+  background: var(--soft); border: 1px solid rgba(34,197,94,.25);
+}
+pre {
+  margin: 12px 0 0; padding: 12px 14px; border-radius: 10px;
+  background: #0b1220; border: 1px solid var(--line);
+  font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #cbd5e1; overflow-x: auto;
+}
+.faq { display: grid; gap: 0; }
+.faq details {
+  border-bottom: 1px solid var(--line); padding: 12px 0;
+}
+.faq summary {
+  cursor: pointer; font-size: 14px; font-weight: 600; color: #e2e8f0;
+  list-style: none;
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq details p {
+  margin: 8px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.5;
+}
+.flags {
+  margin: 0; padding: 0; list-style: none;
+  font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; color: #94a3b8;
+}
+.flags li { padding: 3px 0; }
+.flags code { color: #e2e8f0; }
+footer {
+  margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line);
+  font-size: 12.5px; color: var(--muted);
+}
+@media (min-width: 560px) {
+  .dl { grid-template-columns: 1fr 1fr 1fr; }
+}
+@media (max-width: 559px) {
+  .wrap { padding: 20px 16px 48px; }
+  header {
+    flex-wrap: wrap; align-items: center; gap: 10px;
+    margin-bottom: 28px; padding-bottom: 16px;
+  }
+  nav { gap: 14px; }
+  h1 { font-size: 24px; letter-spacing: -0.02em; }
+  .lead { font-size: 14px; margin-bottom: 22px; }
+  section { margin-bottom: 28px; }
+  .dl { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .dl a { padding: 11px 12px; min-height: 44px; }
+  pre {
+    font-size: 11.5px; padding: 10px 12px;
+    -webkit-overflow-scrolling: touch;
+  }
+  ol.setup li { font-size: 13.5px; gap: 10px; padding: 11px 0; }
+  .faq summary { min-height: 44px; display: flex; align-items: center; }
+  footer { margin-top: 36px; }
+}
+@media (max-width: 380px) {
+  .dl { grid-template-columns: 1fr; }
+  .brand span { display: none; }
+  h1 { font-size: 22px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">VaultBackup <span>agent</span></div>
+    <nav>
+      <a href="/">Console</a>
+      <a href="/install">Install</a>
+    </nav>
+  </header>
+
+  <h1>Install the desktop agent</h1>
+  <p class="lead">Back up office databases to storage you control. The agent runs on your machine; bytes never pass through our servers.</p>
+
+  <section>
+    <h2>Downloads</h2>
+    <div class="dl">
+      <a href="/download/windows-msi"><strong>Windows</strong><span>MSI installer</span></a>
+      <a href="/download/windows-amd64"><strong>Windows</strong><span>EXE · amd64</span></a>
+      <a href="/download/darwin-arm64"><strong>macOS</strong><span>Apple Silicon</span></a>
+      <a href="/download/darwin-amd64"><strong>macOS</strong><span>Intel</span></a>
+      <a href="/download/linux-amd64"><strong>Linux</strong><span>amd64</span></a>
+      <a href="/download/linux-arm64"><strong>Linux</strong><span>arm64</span></a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Quick setup</h2>
+    <ol class="setup">
+      <li>Download the build for your OS and install it.</li>
+      <li>Open the agent UI (usually http://127.0.0.1:8787).</li>
+      <li>Paste your license token from the console.</li>
+      <li>Point at the database and a destination you own.</li>
+      <li>Save and run once to verify.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>FAQ</h2>
+    <div class="faq">
+      <details>
+        <summary>Where do backups go?</summary>
+        <p>Your S3, B2, Wasabi, Azure, WebDAV, SFTP, or a local folder. The console does not store dump bytes.</p>
+      </details>
+      <details>
+        <summary>Does the agent do table-level incremental?</summary>
+        <p>No. Table-level incremental and differential are console (cloud) features. The desktop agent does full dumps and, for the files engine, path-level incremental.</p>
+      </details>
+      <details>
+        <summary>Postgres WAL / PITR</summary>
+        <p>Use backup type log/wal with an archive directory (PG_WAL_ARCHIVE or ?archive_dir=). Recovery is operator-driven from a prior full plus shipped segments.</p>
+      </details>
+    </div>
+  </section>
+
+  <footer>
+    VaultBackup · <a href="/">Console</a>
+  </footer>
+</div>
+</body>
+</html>
