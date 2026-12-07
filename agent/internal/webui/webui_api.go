@@ -12,11 +12,14 @@ import (
 	"github.com/vaultbackup/agent/internal/config"
 	"github.com/vaultbackup/agent/internal/crypto"
 	"github.com/vaultbackup/agent/internal/db"
+	"github.com/vaultbackup/agent/internal/health"
 	"github.com/vaultbackup/agent/internal/upload"
 )
 
 func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"ok": true, "tools": []string{}})
+	cfg := config.Get()
+	dbProbe := health.ProbeDB(cfg)
+	writeJSON(w, map[string]any{"tools": dbProbe.Tools, "detail": dbProbe.Detail})
 }
 
 func (s *Server) handleTestDB(w http.ResponseWriter, r *http.Request) {
@@ -32,19 +35,20 @@ func (s *Server) handleTestDB(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid json")
 		return
 	}
-	if strings.TrimSpace(body.URI) == "" {
-		writeJSON(w, map[string]any{"ok": false, "detail": "URI required"})
+	body.Type = strings.TrimSpace(body.Type)
+	body.URI = strings.TrimSpace(body.URI)
+	if body.Type == "" || body.URI == "" {
+		writeErr(w, 400, "type and uri required")
 		return
 	}
-	t := db.NormalizeType(body.Type)
-	if t == "" {
-		t = "postgres"
-	}
-	writeJSON(w, map[string]any{"ok": true, "detail": "OK (" + t + ")"})
+	res := health.ProbeURI(body.Type, body.URI)
+	writeJSON(w, map[string]any{"ok": res.OK, "status": res.Status, "latencyMs": res.LatencyMs, "detail": res.Detail})
 }
 
 func (s *Server) handleTerms(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"version": TermsVersion, "text": TermsText, "accepted": config.Get().TermsAccepted})
+	cfg := config.Get()
+	accepted := cfg.TermsAccepted && cfg.TermsVersion == TermsVersion
+	writeJSON(w, map[string]any{"version": TermsVersion, "text": TermsText, "accepted": accepted, "accepted_version": cfg.TermsVersion, "needs_acceptance": !accepted})
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +70,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 	cfg := config.Get()
-	objs, err := upload.List(cfg)
+	objs, err := upload.List(cfg, "")
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -140,7 +144,6 @@ func (s *Server) handleBackupGet(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// Operator-assisted log archive extract + RESTORE-NOTES.txt (no-op for normal dumps)
 	backup.MaybeExtractLogArchive(outPath)
 	notesFile := outPath + ".RESTORE-NOTES.txt"
 	if _, err := os.Stat(notesFile); err != nil {
@@ -221,21 +224,40 @@ func (s *Server) handleTestDest(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["sftp_insecure"].(bool); ok {
 		d.SFTPInsecure = v
 	}
-	cfg := config.Get()
-	cfg.Destination = d
-	if err := upload.Probe(cfg); err != nil {
-		writeJSON(w, map[string]any{"ok": false, "detail": err.Error()})
-		return
+	saved := config.Get().Destination
+	if d.S3SecretKey == "" || containsMask(d.S3SecretKey) {
+		d.S3SecretKey = saved.S3SecretKey
 	}
-	writeJSON(w, map[string]any{"ok": true, "detail": "OK"})
+	if d.AzureKey == "" || containsMask(d.AzureKey) {
+		d.AzureKey = saved.AzureKey
+	}
+	if d.WebDAVPassword == "" || containsMask(d.WebDAVPassword) {
+		d.WebDAVPassword = saved.WebDAVPassword
+	}
+	if d.SFTPPassword == "" || containsMask(d.SFTPPassword) {
+		d.SFTPPassword = saved.SFTPPassword
+	}
+	if d.S3AccessKey == "" {
+		d.S3AccessKey = saved.S3AccessKey
+	}
+	res := upload.ProbeDestination(d)
+	writeJSON(w, map[string]any{"ok": res.OK, "status": res.Status, "latencyMs": res.LatencyMs, "detail": res.Detail, "mode": res.Mode})
 }
 
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	if len(faviconBytes) == 0 {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", "image/x-icon")
-	w.WriteHeader(204)
+	_, _ = w.Write(faviconBytes)
 }
 
 func (s *Server) handleIconPNG(w http.ResponseWriter, r *http.Request) {
+	if len(iconPNGBytes) == 0 {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", "image/png")
-	w.WriteHeader(204)
+	_, _ = w.Write(iconPNGBytes)
 }
