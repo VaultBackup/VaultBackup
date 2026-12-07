@@ -16,15 +16,15 @@ type Capability struct {
 func Capabilities() []Capability {
 	osName := runtime.GOOS
 	all := []Capability{
-		{Type: "mysql", Label: "MySQL / MariaDB / TiDB / SingleStore", Builtin: true, NativeTools: []string{"mysqldump", "mariadb-dump"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "Pure-Go logical dump embedded; optional mysqldump if PreferNativeTools; large DBs: native tools recommended"},
-		{Type: "postgres", Label: "PostgreSQL / Neon / Supabase / Timescale", Builtin: true, NativeTools: []string{"pg_dump"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "Pure-Go logical dump embedded; optional pg_dump; large DBs: native tools recommended"},
-		{Type: "cockroach", Label: "CockroachDB", Builtin: true, NativeTools: []string{"pg_dump", "cockroach"}, Platforms: []string{"linux", "windows", "darwin"}},
-		{Type: "sqlite", Label: "SQLite / Turso / libSQL", Builtin: true, NativeTools: []string{"sqlite3"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "File copy always works"},
-		{Type: "mongodb", Label: "MongoDB / DocumentDB", Builtin: true, NativeTools: []string{"mongodump"}, Platforms: []string{"linux", "windows", "darwin"}},
+		{Type: "mysql", Label: "MySQL / MariaDB / TiDB / SingleStore", Builtin: true, NativeTools: []string{"mysqldump", "mariadb-dump"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "Logical dump; log/binlog archive shipping via MY_BINLOG_ARCHIVE or ?archive_dir="},
+		{Type: "postgres", Label: "PostgreSQL / Neon / Supabase / Timescale", Builtin: true, NativeTools: []string{"pg_dump"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "Logical dump; log/wal archive shipping via PG_WAL_ARCHIVE or ?archive_dir="},
+		{Type: "sqlite", Label: "SQLite / Turso / libSQL", Builtin: true, NativeTools: []string{"sqlite3"}, Platforms: []string{"linux", "windows", "darwin"}},
+		{Type: "mongodb", Label: "MongoDB / DocumentDB", Builtin: true, NativeTools: []string{"mongodump"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "mongodump preferred; log/oplog via MONGO_OPLOG_ARCHIVE or ?archive_dir="},
 		{Type: "redis", Label: "Redis / Valkey / KeyDB", Builtin: true, NativeTools: []string{"redis-cli"}, Platforms: []string{"linux", "windows", "darwin"}},
-		{Type: "mssql", Label: "Microsoft SQL Server / Azure SQL", Builtin: true, NativeTools: []string{"sqlcmd"}, Platforms: []string{"linux", "windows", "darwin"}},
+		{Type: "mssql", Label: "Microsoft SQL Server / Azure SQL", Builtin: true, NativeTools: []string{"sqlcmd"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "Logical dump; log archive via MSSQL_LOG_ARCHIVE or ?archive_dir="},
+		{Type: "cockroach", Label: "CockroachDB", Builtin: true, NativeTools: []string{"cockroach", "pg_dump"}, Platforms: []string{"linux", "windows", "darwin"}},
 		{Type: "oracle", Label: "Oracle Database", Builtin: false, NativeTools: []string{"expdp", "exp", "rman"}, Platforms: []string{"linux", "windows"}, Notes: "Data Pump expdp (DIRECTORY + ORACLE_DIRECTORY_PATH), classic exp, or RMAN disk backupset"},
-		{Type: "files", Label: "Generic files / folders", Builtin: true, NativeTools: []string{"tar"}, Platforms: []string{"linux", "windows", "darwin"}},
+		{Type: "files", Label: "Generic files / folders", Builtin: true, NativeTools: []string{"tar"}, Platforms: []string{"linux", "windows", "darwin"}, Notes: "Full + mtime/size incremental (files-baseline.json)"},
 		{Type: "quickbooks", Label: "QuickBooks Desktop", Builtin: true, NativeTools: []string{"AutoBackupEXE.exe"}, Platforms: []string{"windows"}, Notes: "Native .qbb on Windows; file archive elsewhere"},
 		{Type: "sage50", Label: "Sage 50 / Peachtree", Builtin: true, NativeTools: []string{}, Platforms: []string{"windows"}, Notes: "Company folder archive; best on Windows"},
 		{Type: "access", Label: "Microsoft Access", Builtin: true, NativeTools: []string{}, Platforms: []string{"windows", "linux", "darwin"}, Notes: "File copy of .accdb/.mdb"},
