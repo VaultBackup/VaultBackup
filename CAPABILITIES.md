@@ -25,11 +25,11 @@ This document is the **source of truth** for what the desktop agent can do. Mark
 | Type | Built-in / tool | full | schema-only | Notes |
 |------|-----------------|------|-------------|-------|
 | postgres / cockroach | pure-Go or `pg_dump` | yes | yes | Logical SQL dump; postgres also **log/wal** archive shipping |
-| mysql / mariadb | pure-Go or `mysqldump` | yes | yes | `--single-transaction` when native |
+| mysql / mariadb | pure-Go or `mysqldump` | yes | yes | `--single-transaction` when native; **log/binlog** archive shipping |
 | sqlite | file copy / `sqlite3 .backup` | yes | N/A | |
-| mongodb | pure-Go or `mongodump` | yes | N/A | |
+| mongodb | pure-Go or `mongodump` | yes | N/A | **log/oplog** archive shipping |
 | redis | pure-Go or `redis-cli --rdb` | yes | N/A | |
-| mssql | pure-Go / sqlcmd path | yes | yes | Logical |
+| mssql | pure-Go / sqlcmd path | yes | yes | Logical; **log** archive shipping |
 | oracle | RMAN (host `rman`) / expdp / exp | yes | limited | Prefer `ORACLE_BACKUP=rman` or URI `?mode=rman`; else Data Pump |
 | files | tree copy + tar.gz; **incremental** (mtime/size) | yes | N/A | Baseline in work dir `files-baseline.json` |
 | quickbooks / sage50 / access | file / native helpers | yes | N/A | Office desktop |
@@ -67,11 +67,20 @@ Every successful backup writes a **sidecar catalog** object:
 | Manifest | `<payload>.manifest.json` | Engine, kind, size, chain id, restore notes |
 | Chain state | agent work dir `chain.json` | Last full key / sequence (foundation for incremental & PITR) |
 
-**Supported `backup_type` today:** `full` (default), `schema` / `schema-only`, **`incremental` for the `files` engine only** (mtime/size baseline in `files-baseline.json`), Oracle **`rman`** / `native`, and PostgreSQL **`log`** / **`wal`** (WAL archive shipping).
+**Supported `backup_type` today:** `full` (default), `schema` / `schema-only`, **`incremental` for the `files` engine only** (mtime/size baseline in `files-baseline.json`), Oracle **`rman`** / `native`, and **log shipping** for PostgreSQL (`log`/`wal`), MySQL/MariaDB (`log`/`binlog`), SQL Server (`log`), and MongoDB (`log`/`oplog`) via engine-native archive directories.
 
-**Log / PITR foundation:** `log` / `wal` for **postgres** ships new segments from `PG_WAL_ARCHIVE` or URI `?archive_dir=` as `.wal.tar.gz` (catalog `kind=log`). True end-to-end recovery still needs a prior full/base and Postgres recovery config.
+**Log / PITR foundation:** archive-directory shipping packs **new** native log artifacts into a tar.gz (catalog `kind=log`, `log_pos` high-water):
 
-**Reserved:** `differential`; MySQL `binlog` / Mongo `oplog` shipping not on agent yet. SQL table-level incrementals are cloud-console only.
+| Engine | Types | Env / URI | Artifact |
+|--------|-------|-----------|----------|
+| postgres | `log`, `wal` | `PG_WAL_ARCHIVE` or `?archive_dir=` | `.wal.tar.gz` (24-hex WAL segments) |
+| mysql / mariadb | `log`, `binlog` | `MY_BINLOG_ARCHIVE` or `?archive_dir=` | `.binlog.tar.gz` (`mysql-bin.*` / `binlog.*`) |
+| mssql | `log` | `MSSQL_LOG_ARCHIVE` or `?archive_dir=` | `.trn.tar.gz` (`*.trn` / log `*.bak`) |
+| mongodb | `log`, `oplog` | `MONGO_OPLOG_ARCHIVE` or `?archive_dir=` | `.oplog.tar.gz` (`oplog*.bson`) |
+
+True end-to-end recovery still needs a prior full/base and engine-native recovery (operator-driven). SQL table-level incrementals remain cloud-console only.
+
+**Reserved:** `differential`.
 
 **Restore:**
 
@@ -89,7 +98,7 @@ PITR recovery model for postgres log objects: restore a full/base, extract shipp
 | Full / schema | Yes | Yes |
 | Incremental | **Table/collection fingerprint** (PG/MySQL/MariaDB/Mongo) | **Files only** (mtime/size baseline) |
 | Differential | Table-level (same engines) | Not implemented |
-| PITR (WAL/binlog/oplog) | **Not implemented** | **Postgres WAL archive shipping** (`log`/`wal`); restore-to-time is operator-driven with shipped segments |
+| PITR (WAL/binlog/oplog) | **Not implemented** | **Archive shipping** for Postgres WAL, MySQL binlog, SQL Server log, Mongo oplog; restore-to-time is operator-driven |
 | Storage | Managed R2 or BYOB S3 | Direct: local, S3, Azure, WebDAV, SFTP |
 
 Cloud incremental/differential are **not** point-in-time recovery. Restore order is: full base, then chain members. Agent files incrementals restore changed paths over a prior full tree.
@@ -102,6 +111,27 @@ Cloud incremental/differential are **not** point-in-time recovery. Restore order
 4. Agent packs **new** 24-hex WAL files into `.wal.tar.gz`, updates `chain.json` (`last_log_pos`), and writes a `kind=log` manifest with time range + notes.
 
 Restore (operator): restore full base → extract WAL segments for `restore_command` / `pg_wal` → set `recovery_target_time` or LSN → start Postgres in recovery.
+
+
+### MySQL / MariaDB binlog shipping
+
+1. Flush/archive binlogs into a directory the agent can read (`mysql-bin.******` or `binlog.******`).
+2. Set `MY_BINLOG_ARCHIVE=/path` or URI `?archive_dir=/path`.
+3. Run `backup_type: log` or `binlog` on a **mysql** engine after a full base.
+4. Agent packs new binlog files into `.binlog.tar.gz` and updates chain `last_log_pos`.
+
+### SQL Server log shipping
+
+1. Schedule `BACKUP LOG` (or a copy job) into a directory of `.trn` / log `.bak` files.
+2. Set `MSSQL_LOG_ARCHIVE=/path` or URI `?archive_dir=/path`.
+3. Run `backup_type: log` on **mssql** after a full base.
+
+### MongoDB oplog shipping
+
+1. Drop `mongodump --oplog` (or equivalent) artifacts into a directory (`oplog.bson`, `oplog-*.bson`).
+2. Set `MONGO_OPLOG_ARCHIVE=/path` or URI `?archive_dir=/path`.
+3. Run `backup_type: log` or `oplog` on **mongodb** after a full base.
+
 
 ## Destinations (direct upload)
 
