@@ -23,7 +23,7 @@ Important keys:
 | `work_dir` | Working directory for dumps, chain, baseline |
 | `database.type` | Engine: `postgres`, `mysql`, `files`, … |
 | `database.uri` | Connection string or path |
-| `database.backup_type` | `full`, `schema`, `incremental` (files), `rman` (Oracle), `log`/`wal` (Postgres WAL) |
+| `database.backup_type` | `full`, `schema`, `incremental` (files), `rman` (Oracle), `log`/`wal`/`binlog`/`oplog` (archive shipping) |
 | `destination.mode` | `local`, `s3`, `azure`, `webdav`, `sftp` |
 | `license.token` / env `AGENT_LICENSE_TOKEN` | License binding |
 | `terms_accepted` / `terms_version` | EULA gate |
@@ -38,7 +38,7 @@ Important keys:
 | `-webui-tls-cert` / `-webui-tls-key` | — | HTTPS for Web UI |
 | `-no-webui` | false | Disable Web UI |
 | `-once` | false | Run one backup then exit |
-| `-type` | *(empty)* | Override: `full`, `schema`, `incremental` (files), `rman` (Oracle), `log`/`wal` (Postgres). `differential` not implemented. |
+| `-type` | *(empty)* | Override: `full`, `schema`, `incremental` (files), `rman` (Oracle), `log`/`wal`/`binlog`/`oplog`. `differential` not implemented. |
 | `-restore` | — | Restore from local path or destination object key |
 | `-restore-out` | work dir | Output path for restored payload |
 | `-self-update` | false | Download latest agent binary from license server |
@@ -48,7 +48,7 @@ Examples:
 ```bash
 ./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once -type full
 ./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once -type incremental   # files engine only
-./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once -type log           # postgres WAL archive
+./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once -type log           # postgres WAL / mysql binlog / mssql log / mongo oplog
 ./vaultbackup-agent -restore backups/agent/backup-files-full-….tar.gz -restore-out /tmp/restored.tar.gz
 ```
 
@@ -74,6 +74,26 @@ export PG_WAL_ARCHIVE=/var/lib/postgresql/archive
 Or URI: `postgres://user:pass@127.0.0.1:5432/db?archive_dir=/var/lib/postgresql/archive`
 
 Ship log backups on a schedule after regular full backups. Manifests use `kind=log` with `log_pos` (last segment name).
+
+## Log shipping (PITR foundation)
+
+Archive-directory shipping for continuous recovery. Always keep a prior **full** base.
+
+| Engine | Env | URI | Type |
+|--------|-----|-----|------|
+| postgres | `PG_WAL_ARCHIVE` | `?archive_dir=` | `log` / `wal` |
+| mysql | `MY_BINLOG_ARCHIVE` | `?archive_dir=` | `log` / `binlog` |
+| mssql | `MSSQL_LOG_ARCHIVE` | `?archive_dir=` | `log` |
+| mongodb | `MONGO_OPLOG_ARCHIVE` | `?archive_dir=` | `log` / `oplog` |
+
+Example (Postgres):
+
+```bash
+export PG_WAL_ARCHIVE=/var/lib/postgresql/archive
+# agent config: database.type=postgres, database.backup_type=log
+```
+
+Restore remains **operator-driven**: restore full → apply shipped logs with engine tools → set recovery target.
 
 ## Catalog & restore
 
