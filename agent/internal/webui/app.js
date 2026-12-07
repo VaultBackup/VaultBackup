@@ -17,16 +17,18 @@
     full: "Complete dump. Base for later chains.",
     schema: "Structure only — no row data.",
     incremental: "Files only: changed paths since last full.",
-    log: "Postgres WAL segments. Needs archive dir + a prior full.",
+    log: "Engine log shipping (WAL/binlog/trn/oplog). Needs archive dir + a prior full.",
     wal: "Postgres WAL segments. Needs archive dir + a prior full.",
+    binlog: "MySQL binlog files from archive dir.",
+    oplog: "Mongo oplog artifacts from archive dir.",
     rman: "Oracle RMAN via host tools."
   };
   var TYPES_BY_ENGINE = {
     postgres: ["full", "schema", "log"],
     cockroach: ["full", "schema"],
-    mysql: ["full", "schema"],
-    mssql: ["full", "schema"],
-    mongodb: ["full"], redis: ["full"], sqlite: ["full"],
+    mysql: ["full", "schema", "log"],
+    mssql: ["full", "schema", "log"],
+    mongodb: ["full", "log"], redis: ["full"], sqlite: ["full"],
     oracle: ["full", "schema", "rman"],
     files: ["full", "incremental"],
     quickbooks: ["full"], sage50: ["full"], access: ["full"],
@@ -50,6 +52,9 @@
   };
   var URI_HINT = {
     postgres: "For WAL: ?archive_dir=/path or PG_WAL_ARCHIVE.",
+    mysql: "For binlog: ?archive_dir=/path or MY_BINLOG_ARCHIVE.",
+    mssql: "For log: ?archive_dir=/path or MSSQL_LOG_ARCHIVE.",
+    mongodb: "For oplog: ?archive_dir=/path or MONGO_OPLOG_ARCHIVE.",
     oracle: "Add ?mode=rman for RMAN.",
     as400: "as400-ssh://… or file:/path.savf",
     files: "Folder path. Full builds the baseline.",
@@ -91,7 +96,7 @@
     if (!sel) return;
     var allowed = TYPES_BY_ENGINE[engine] || ["full"];
     var prev = sel.value;
-    var labels = { full: "Full", schema: "Schema only", incremental: "Incremental", log: "Log / WAL", wal: "Log / WAL", rman: "RMAN" };
+    var labels = { full: "Full", schema: "Schema only", incremental: "Incremental", log: "Log / continuous", wal: "Log / WAL", binlog: "Binlog", oplog: "Oplog", rman: "RMAN" };
     sel.innerHTML = "";
     allowed.forEach(function (t) {
       var o = document.createElement("option");
@@ -436,9 +441,4 @@
   refreshStatus();
   refreshHistory();
   refreshStorage();
-  setInterval(function () {
-    refreshStatus();
-    refreshHistory();
-    refreshStorage();
-  }, 8000);
 })();
