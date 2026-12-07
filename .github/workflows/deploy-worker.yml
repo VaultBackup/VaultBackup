@@ -24,6 +24,8 @@ jobs:
 
       # Mobile responsive CSS for install page + console auth/header
       - run: node scripts/inject-mobile-css.mjs
+      # Honesty labels: cloud table-level incr vs agent files-only
+      - run: node scripts/patch-type-help.mjs worker.js
 
       - run: node scripts/ensure-agent-msi-route.mjs worker.js
       - run: node scripts/ensure-download-extensions.mjs worker.js
