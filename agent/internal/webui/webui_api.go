@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -13,76 +12,59 @@ import (
 	"github.com/vaultbackup/agent/internal/config"
 	"github.com/vaultbackup/agent/internal/crypto"
 	"github.com/vaultbackup/agent/internal/db"
-	"github.com/vaultbackup/agent/internal/health"
+	"github.com/vaultbackup/agent/internal/history"
+	"github.com/vaultbackup/agent/internal/license"
+	"github.com/vaultbackup/agent/internal/sysinfo"
 	"github.com/vaultbackup/agent/internal/upload"
 )
 
-func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := config.Get()
-	dbProbe := health.ProbeDB(cfg)
-	writeJSON(w, map[string]any{"tools": dbProbe.Tools, "detail": dbProbe.Detail})
-}
-
-func (s *Server) handleTestDB(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "method not allowed")
-		return
-	}
-	var body struct {
-		Type string `json:"type"`
-		URI  string `json:"uri"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, 400, "invalid json")
-		return
-	}
-	body.Type = strings.TrimSpace(body.Type)
-	body.URI = strings.TrimSpace(body.URI)
-	if body.Type == "" || body.URI == "" {
-		writeErr(w, 400, "type and uri required")
-		return
-	}
-	res := health.ProbeURI(body.Type, body.URI)
-	writeJSON(w, map[string]any{"ok": res.OK, "status": res.Status, "latencyMs": res.LatencyMs, "detail": res.Detail, "tools": res.Tools, "type": body.Type})
-}
-
-func (s *Server) handleTerms(w http.ResponseWriter, r *http.Request) {
-	cfg := config.Get()
-	accepted := cfg.TermsAccepted && cfg.TermsVersion == TermsVersion
-	writeJSON(w, map[string]any{"version": TermsVersion, "text": TermsText, "accepted": accepted, "accepted_version": cfg.TermsVersion, "needs_acceptance": !accepted})
+	ok, reason := license.Allowed()
+	host := sysinfo.Snapshot()
+	writeJSON(w, map[string]any{
+		"name": cfg.Name, "version": s.Version, "licenseOk": ok, "licenseReason": reason,
+		"termsAccepted": cfg.TermsAccepted, "termsVersion": cfg.TermsVersion,
+		"complete": cfg.Name != "" && cfg.Database.URI != "",
+		"database": map[string]any{"ok": cfg.Database.URI != "", "type": cfg.Database.Type},
+		"host":     host,
+	})
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
-		"ok": true, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": s.Version,
-		"engines": db.Capabilities(), "storage": upload.Modes(), "data_plane": "direct", "terms": TermsVersion,
-		"catalog": map[string]any{
-			"version": backup.FormatVersion,
-			"kinds": []string{backup.KindFull, backup.KindSchema},
-			"reserved": []string{backup.KindIncr, backup.KindDiff, backup.KindLog},
-			"sidecar": ".manifest.json", "chain_file": "chain.json",
-			"pitr": false, "incremental": false,
+		"engines": db.Capabilities(),
+		"backup_types": map[string]any{
+			"full": true, "schema": true,
+			"incremental": "files only",
+			"log":         "postgres/mysql/mssql/mongodb archive shipping",
+			"rman":        "oracle",
 		},
 		"restore": map[string]any{"cli": true, "webui": true, "decrypt": true},
 	})
 }
 
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	items := history.Recent(50)
+	writeJSON(w, map[string]any{"history": items, "items": items})
+}
+
 func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 	cfg := config.Get()
-	objs, err := upload.List(cfg, "")
+	objs, err := upload.List(cfg)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	out := make([]map[string]any, 0, len(objs))
+	var out []map[string]any
 	for _, o := range objs {
-		if strings.HasSuffix(strings.ToLower(o.Key), ".manifest.json") {
+		key := o.Key
+		if strings.HasSuffix(strings.ToLower(key), ".manifest.json") {
 			continue
 		}
 		out = append(out, map[string]any{
-			"key": o.Key, "size": o.Size, "modTime": o.ModTime.Format(time.RFC3339),
-			"encrypted": strings.HasSuffix(strings.ToLower(o.Key), ".vbenc"),
-			"manifest_key": backup.RemoteManifestKey(o.Key),
+			"key": key, "size": o.Size, "modTime": o.ModTime,
+			"manifest_key": backup.RemoteManifestKey(key),
 		})
 	}
 	chain, _ := backup.LoadChain(cfg.WorkDir)
@@ -142,7 +124,20 @@ func (s *Server) handleBackupGet(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, map[string]any{"ok": true, "path": outPath, "local_path": outPath, "decrypted": decrypted, "notes": notes})
+	// Operator-assisted log archive extract + RESTORE-NOTES.txt (no-op for normal dumps)
+	backup.MaybeExtractLogArchive(outPath)
+	notesFile := outPath + ".RESTORE-NOTES.txt"
+	if _, err := os.Stat(notesFile); err != nil {
+		notesFile = ""
+	}
+	extracted := outPath + ".extracted"
+	if st, err := os.Stat(extracted); err != nil || !st.IsDir() {
+		extracted = ""
+	}
+	writeJSON(w, map[string]any{
+		"ok": true, "path": outPath, "local_path": outPath, "decrypted": decrypted,
+		"notes": notes, "notes_file": notesFile, "extracted_dir": extracted,
+	})
 }
 
 func (s *Server) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
@@ -162,6 +157,8 @@ func (s *Server) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// Best-effort delete sidecar manifest
+	_ = upload.Delete(cfg, backup.RemoteManifestKey(body.Key))
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -209,40 +206,65 @@ func (s *Server) handleTestDest(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["sftp_insecure"].(bool); ok {
 		d.SFTPInsecure = v
 	}
-	saved := config.Get().Destination
-	if d.S3SecretKey == "" || containsMask(d.S3SecretKey) {
-		d.S3SecretKey = saved.S3SecretKey
-	}
-	if d.AzureKey == "" || containsMask(d.AzureKey) {
-		d.AzureKey = saved.AzureKey
-	}
-	if d.WebDAVPassword == "" || containsMask(d.WebDAVPassword) {
-		d.WebDAVPassword = saved.WebDAVPassword
-	}
-	if d.SFTPPassword == "" || containsMask(d.SFTPPassword) {
-		d.SFTPPassword = saved.SFTPPassword
-	}
-	if d.S3AccessKey == "" {
-		d.S3AccessKey = saved.S3AccessKey
-	}
-	res := upload.ProbeDestination(d)
-	writeJSON(w, map[string]any{"ok": res.OK, "status": res.Status, "latencyMs": res.LatencyMs, "detail": res.Detail, "mode": res.Mode})
-}
-
-func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
-	if len(faviconBytes) == 0 {
-		http.NotFound(w, r)
+	cfg := config.Get()
+	cfg.Destination = d
+	if err := upload.Probe(cfg); err != nil {
+		writeJSON(w, map[string]any{"ok": false, "detail": err.Error()})
 		return
 	}
-	w.Header().Set("Content-Type", "image/x-icon")
-	_, _ = w.Write(faviconBytes)
+	writeJSON(w, map[string]any{"ok": true, "detail": "OK"})
 }
 
-func (s *Server) handleIconPNG(w http.ResponseWriter, r *http.Request) {
-	if len(iconPNGBytes) == 0 {
-		http.NotFound(w, r)
+func (s *Server) handleTestDB(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, "method not allowed")
 		return
 	}
-	w.Header().Set("Content-Type", "image/png")
-	_, _ = w.Write(iconPNGBytes)
+	var body struct {
+		Type string `json:"type"`
+		URI  string `json:"uri"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	if strings.TrimSpace(body.URI) == "" {
+		writeJSON(w, map[string]any{"ok": false, "detail": "URI required"})
+		return
+	}
+	// Soft probe: type recognized
+	t := db.NormalizeType(body.Type)
+	if t == "" {
+		t = "postgres"
+	}
+	if !db.Supports(t) && t != "command" {
+		writeJSON(w, map[string]any{"ok": false, "detail": "unsupported type " + body.Type})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "detail": "OK (" + t + ")"})
+}
+
+func (s *Server) handleTestLicense(w http.ResponseWriter, r *http.Request) {
+	cfg := config.Get()
+	st, err := license.Check(cfg)
+	if err != nil {
+		writeJSON(w, map[string]any{"ok": false, "allowed": false, "reason": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": st.Allowed, "allowed": st.Allowed, "reason": st.Reason})
+}
+
+func (s *Server) handleRunOnce(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, "method not allowed")
+		return
+	}
+	if s.OnRun == nil {
+		writeErr(w, 503, "run not configured")
+		return
+	}
+	go func() {
+		_ = s.OnRun()
+	}()
+	writeJSON(w, map[string]any{"ok": true, "started": true, "at": time.Now().UTC()})
 }
