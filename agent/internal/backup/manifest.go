@@ -37,11 +37,11 @@ type Manifest struct {
 	Kind       string `json:"kind"`
 	BackupType string `json:"backup_type,omitempty"`
 
-	ObjectKey    string `json:"object_key"`
-	SizeBytes    int64  `json:"size_bytes,omitempty"`
-	Encrypted    bool   `json:"encrypted"`
-	ContentType  string `json:"content_type,omitempty"`
-	OriginalExt  string `json:"original_ext,omitempty"`
+	ObjectKey   string `json:"object_key"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+	Encrypted   bool   `json:"encrypted"`
+	ContentType string `json:"content_type,omitempty"`
+	OriginalExt string `json:"original_ext,omitempty"`
 
 	ChainID  string `json:"chain_id,omitempty"`
 	Sequence int    `json:"sequence,omitempty"`
@@ -97,7 +97,8 @@ func ContentTypeForExt(path string) string {
 		return "application/sql"
 	case strings.HasSuffix(base, ".rdb"):
 		return "application/x-redis-rdb"
-	case strings.HasSuffix(base, ".wal.tar.gz"):
+	case strings.HasSuffix(base, ".wal.tar.gz"), strings.HasSuffix(base, ".binlog.tar.gz"),
+		strings.HasSuffix(base, ".trn.tar.gz"), strings.HasSuffix(base, ".oplog.tar.gz"):
 		return "application/gzip"
 	case strings.HasSuffix(base, ".tar.gz"), strings.HasSuffix(base, ".tgz"):
 		return "application/gzip"
@@ -119,7 +120,7 @@ func OriginalExt(path string) string {
 		base = strings.TrimSuffix(base, ".VBENC")
 		lower = strings.ToLower(base)
 	}
-	for _, suf := range []string{".wal.tar.gz", ".sql.gz", ".tar.gz", ".db.gz", ".sql", ".rdb", ".dump", ".bak", ".gz", ".zip", ".db"} {
+	for _, suf := range []string{".wal.tar.gz", ".binlog.tar.gz", ".trn.tar.gz", ".oplog.tar.gz", ".sql.gz", ".tar.gz", ".db.gz", ".sql", ".rdb", ".dump", ".bak", ".gz", ".zip", ".db"} {
 		if strings.HasSuffix(lower, suf) {
 			return suf
 		}
@@ -231,19 +232,33 @@ func restoreHint(engine, kind string) string {
 			return "Apply SQL DDL with psql. Full data restore uses the SQL dump (not pg_wal PITR)."
 		}
 		if kind == KindLog {
-			return "WAL segment archive (.wal.tar.gz). For PITR: restore a prior full/base backup, place these segments for restore_command/pg_wal, set recovery target time or LSN, start Postgres in recovery. Not a standalone database dump."
+			return "WAL segment archive (.wal.tar.gz). PITR: restore a prior full/base, extract segments for restore_command/pg_wal, set recovery_target_time or LSN, start Postgres in recovery. Not a standalone dump."
 		}
-		return "Restore: decrypt if needed, gunzip, apply with psql. For continuous recovery use backup_type=log (WAL archive shipping) in addition to full bases."
+		return "Restore: decrypt if needed, gunzip, apply with psql. For continuous recovery also run backup_type=log (WAL archive shipping)."
 	case "mysql":
-		return "Restore: decrypt if needed, gunzip, apply with mysql client. Binlog PITR is not included in this object."
+		if kind == KindLog {
+			return "Binlog archive (.binlog.tar.gz). PITR: restore a prior full dump, extract binlogs, apply with mysqlbinlog --start-datetime/--stop-datetime (or positions). Not a standalone dump."
+		}
+		return "Restore: decrypt if needed, gunzip, apply with mysql client. Continuous recovery: backup_type=log/binlog with MY_BINLOG_ARCHIVE."
 	case "mssql":
-		return "Logical dump — apply with sqlcmd/SSMS tools as appropriate. Native .bak / log chain not in this object."
+		if kind == KindLog {
+			return "SQL Server log-backup archive (.trn.tar.gz). PITR: restore full/diff WITH NORECOVERY, then RESTORE LOG … WITH STOPAT='…'. Not a standalone database."
+		}
+		return "Logical dump — apply with sqlcmd/SSMS. Continuous recovery: backup_type=log with MSSQL_LOG_ARCHIVE (native .trn chain)."
 	case "mongodb":
-		return "Restore with mongorestore or extract archive per dump layout."
+		if kind == KindLog {
+			return "Oplog archive (.oplog.tar.gz). PITR: restore a prior full mongodump, then apply oplog with mongorestore --oplogReplay (or equivalent). Not a standalone dump."
+		}
+		return "Restore with mongorestore (or extract archive). Continuous recovery: backup_type=log/oplog with MONGO_OPLOG_ARCHIVE."
 	case "redis":
 		return "RDB/snapshot style — replace dump.rdb or use redis-cli tooling as applicable."
 	case "sqlite":
 		return "Replace or open the SQLite file after decrypt/decompress."
+	case "files":
+		if kind == KindIncr {
+			return "Files incremental: extract over a prior full tree restore (changed paths only)."
+		}
+		return "Extract tar.gz tree to the target folder."
 	default:
 		return "Decrypt if encrypted, then restore with engine-native tools for this format."
 	}
