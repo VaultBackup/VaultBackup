@@ -22,7 +22,7 @@ const (
 	KindSchema = "schema"
 	KindIncr   = "incremental"  // files engine (mtime/size)
 	KindDiff   = "differential" // reserved
-	KindLog    = "log"          // postgres WAL archive shipping (PITR foundation)
+	KindLog    = "log"          // WAL/binlog/trn/oplog archive shipping (PITR foundation)
 )
 
 // Manifest is written alongside each backup object (<object>.manifest.json).
