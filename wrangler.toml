@@ -14,6 +14,10 @@ workers_dev = true
 [triggers]
 crons = [ "0,5,10,15,20,25,30,35,40,45,50,55 * * * *" ]
 
+# Plain vars (not secrets)
+[vars]
+ALLOW_REGISTRATION = "true"
+
 # Keep this binding on every deploy (id from Cloudflare KV dashboard)
 [[kv_namespaces]]
 binding = "backup_kv"
