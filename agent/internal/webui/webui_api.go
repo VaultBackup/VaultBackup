@@ -5,48 +5,63 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"time"
 
 	"github.com/vaultbackup/agent/internal/backup"
 	"github.com/vaultbackup/agent/internal/config"
 	"github.com/vaultbackup/agent/internal/crypto"
 	"github.com/vaultbackup/agent/internal/db"
-	"github.com/vaultbackup/agent/internal/history"
-	"github.com/vaultbackup/agent/internal/license"
-	"github.com/vaultbackup/agent/internal/sysinfo"
 	"github.com/vaultbackup/agent/internal/upload"
 )
 
-func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	cfg := config.Get()
-	ok, reason := license.Allowed()
-	host := sysinfo.Snapshot()
-	writeJSON(w, map[string]any{
-		"name": cfg.Name, "version": s.Version, "licenseOk": ok, "licenseReason": reason,
-		"termsAccepted": cfg.TermsAccepted, "termsVersion": cfg.TermsVersion,
-		"complete": cfg.Name != "" && cfg.Database.URI != "",
-		"database": map[string]any{"ok": cfg.Database.URI != "", "type": cfg.Database.Type},
-		"host":     host,
-	})
+func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"ok": true, "tools": []string{}})
+}
+
+func (s *Server) handleTestDB(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, "method not allowed")
+		return
+	}
+	var body struct {
+		Type string `json:"type"`
+		URI  string `json:"uri"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	if strings.TrimSpace(body.URI) == "" {
+		writeJSON(w, map[string]any{"ok": false, "detail": "URI required"})
+		return
+	}
+	t := db.NormalizeType(body.Type)
+	if t == "" {
+		t = "postgres"
+	}
+	writeJSON(w, map[string]any{"ok": true, "detail": "OK (" + t + ")"})
+}
+
+func (s *Server) handleTerms(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"version": TermsVersion, "text": TermsText, "accepted": config.Get().TermsAccepted})
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
-		"engines": db.Capabilities(),
-		"backup_types": map[string]any{
-			"full": true, "schema": true,
-			"incremental": "files only",
-			"log":         "postgres/mysql/mssql/mongodb archive shipping",
-			"rman":        "oracle",
+		"ok": true, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": s.Version,
+		"engines": db.Capabilities(), "storage": upload.Modes(), "data_plane": "direct", "terms": TermsVersion,
+		"catalog": map[string]any{
+			"version":  backup.FormatVersion,
+			"kinds":    []string{backup.KindFull, backup.KindSchema, backup.KindIncr, backup.KindLog},
+			"reserved": []string{backup.KindDiff},
+			"sidecar":  ".manifest.json", "chain_file": "chain.json",
+			"incremental": "files only (mtime/size)",
+			"log_shipping": "postgres/mysql/mssql/mongodb archive dirs",
+			"pitr": "operator-driven (restore full + apply logs)",
 		},
-		"restore": map[string]any{"cli": true, "webui": true, "decrypt": true},
+		"restore": map[string]any{"cli": true, "webui": true, "decrypt": true, "log_notes": true},
 	})
-}
-
-func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
-	items := history.Recent(50)
-	writeJSON(w, map[string]any{"history": items, "items": items})
 }
 
 func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +88,7 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 		"chain": map[string]any{
 			"chain_id": chain.ChainID, "engine": chain.Engine,
 			"last_full_key": chain.LastFullKey, "last_full_at": chain.LastFullAt,
+			"last_log_key": chain.LastLogKey, "last_log_pos": chain.LastLogPos,
 			"sequence": chain.Sequence,
 		},
 	})
@@ -157,7 +173,6 @@ func (s *Server) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	// Best-effort delete sidecar manifest
 	_ = upload.Delete(cfg, backup.RemoteManifestKey(body.Key))
 	writeJSON(w, map[string]any{"ok": true})
 }
@@ -215,56 +230,12 @@ func (s *Server) handleTestDest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true, "detail": "OK"})
 }
 
-func (s *Server) handleTestDB(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "method not allowed")
-		return
-	}
-	var body struct {
-		Type string `json:"type"`
-		URI  string `json:"uri"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, 400, "invalid json")
-		return
-	}
-	if strings.TrimSpace(body.URI) == "" {
-		writeJSON(w, map[string]any{"ok": false, "detail": "URI required"})
-		return
-	}
-	// Soft probe: type recognized
-	t := db.NormalizeType(body.Type)
-	if t == "" {
-		t = "postgres"
-	}
-	if !db.Supports(t) && t != "command" {
-		writeJSON(w, map[string]any{"ok": false, "detail": "unsupported type " + body.Type})
-		return
-	}
-	writeJSON(w, map[string]any{"ok": true, "detail": "OK (" + t + ")"})
+func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/x-icon")
+	w.WriteHeader(204)
 }
 
-func (s *Server) handleTestLicense(w http.ResponseWriter, r *http.Request) {
-	cfg := config.Get()
-	st, err := license.Check(cfg)
-	if err != nil {
-		writeJSON(w, map[string]any{"ok": false, "allowed": false, "reason": err.Error()})
-		return
-	}
-	writeJSON(w, map[string]any{"ok": st.Allowed, "allowed": st.Allowed, "reason": st.Reason})
-}
-
-func (s *Server) handleRunOnce(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "method not allowed")
-		return
-	}
-	if s.OnRun == nil {
-		writeErr(w, 503, "run not configured")
-		return
-	}
-	go func() {
-		_ = s.OnRun()
-	}()
-	writeJSON(w, map[string]any{"ok": true, "started": true, "at": time.Now().UTC()})
+func (s *Server) handleIconPNG(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/png")
+	w.WriteHeader(204)
 }
