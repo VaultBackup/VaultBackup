@@ -84,15 +84,17 @@ func DumpWithOptions(workDir, dbType, uri string, opts Options) (Result, error) 
 	if bt == "" {
 		bt = "full"
 	}
-	// differential reserved. incremental = files only. log/wal = postgres WAL archive shipping.
+	// differential reserved. incremental = files only.
+	// log/wal/binlog/oplog = archive-dir shipping (engine-native artifacts).
 	switch strings.ToLower(strings.TrimSpace(bt)) {
 	case "differential", "diff":
 		return Result{}, fmt.Errorf("backup type %q is not implemented yet (see CAPABILITIES.md)", bt)
-	case "binlog", "oplog":
-		return Result{}, fmt.Errorf("backup type %q is not implemented yet for engine %q (postgres supports log/wal archive shipping)", bt, t)
-	case "log", "wal":
-		if t != "postgres" {
-			return Result{}, fmt.Errorf("backup type %q is only supported for database type \"postgres\" (WAL archive shipping); engine %q not supported yet", bt, t)
+	case "log", "wal", "binlog", "oplog":
+		switch t {
+		case "postgres", "mysql", "mssql", "mongodb":
+			// ok — routed below
+		default:
+			return Result{}, fmt.Errorf("backup type %q is not supported for engine %q (postgres/mysql/mssql/mongodb log shipping)", bt, t)
 		}
 	case "incremental", "incr":
 		if t != "files" {
@@ -122,14 +124,44 @@ func DumpWithOptions(workDir, dbType, uri string, opts Options) (Result, error) 
 		}
 		path, err = dumpPostgres(workDir, outName, uri, t, preferNative, schemaOnly)
 	case "mysql":
+		btl := strings.ToLower(strings.TrimSpace(bt))
+		if btl == "log" || btl == "binlog" || btl == "wal" {
+			var lr Result
+			lr, err = dumpMySQLLog(workDir, outName, uri, opts)
+			if err == nil {
+				lr.Duration = time.Since(start)
+				return lr, nil
+			}
+			return lr, err
+		}
 		path, err = dumpMySQL(workDir, outName, uri, preferNative, schemaOnly)
 	case "sqlite":
 		path, err = dumpSQLite(workDir, outName, uri, preferNative)
 	case "mongodb":
+		btl := strings.ToLower(strings.TrimSpace(bt))
+		if btl == "log" || btl == "oplog" || btl == "wal" {
+			var lr Result
+			lr, err = dumpMongoLog(workDir, outName, uri, opts)
+			if err == nil {
+				lr.Duration = time.Since(start)
+				return lr, nil
+			}
+			return lr, err
+		}
 		path, err = dumpMongo(workDir, outName, uri, preferNative)
 	case "redis":
 		path, err = dumpRedis(workDir, outName, uri, preferNative)
 	case "mssql":
+		btl := strings.ToLower(strings.TrimSpace(bt))
+		if btl == "log" || btl == "binlog" || btl == "wal" {
+			var lr Result
+			lr, err = dumpMSSQLLog(workDir, outName, uri, opts)
+			if err == nil {
+				lr.Duration = time.Since(start)
+				return lr, nil
+			}
+			return lr, err
+		}
 		path, err = dumpMSSQL(workDir, outName, uri, bt, schemaOnly)
 	case "files":
 		path, err = dumpFiles(workDir, outName, uri, opts)
