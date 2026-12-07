@@ -383,7 +383,12 @@
         btnR.type = "button"; btnR.className = "btn btn-ghost"; btnR.textContent = "Restore";
         btnR.onclick = function () {
           api("/api/backups/get", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: key }) })
-            .then(function () { toast("Restore started", true); })
+            .then(function (j) {
+              var msg = "Restored to work dir";
+              if (j && j.notes_file) msg += " (see RESTORE-NOTES.txt)";
+              else if (j && j.notes) msg += " — " + String(j.notes).slice(0, 80);
+              toast(msg, true);
+            })
             .catch(function (e) { toast(String(e.message || e), false); });
         };
         var btnD = document.createElement("button");
