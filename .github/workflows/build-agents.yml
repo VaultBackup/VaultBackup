@@ -176,9 +176,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: agent-msi
-          path: |
-            vaultbackup-agent-windows-amd64.msi
-            vaultbackup-agent-*-x64.msi
+          path: vaultbackup-agent-windows-amd64.msi
           if-no-files-found: warn
       - name: Commit and push MSI
         shell: bash
@@ -204,8 +202,6 @@ jobs:
           done
           exit 1
 
-  # Publish / refresh a rolling pre-release so operators can grab signed-off artifacts
-  # without relying only on /download/* or private repo blobs.
   release:
     needs: [build, msi]
     runs-on: ubuntu-latest
@@ -223,23 +219,19 @@ jobs:
         with:
           name: agent-msi
           path: dist
-          merge-multiple: true
       - name: Prepare release files
         id: prep
         run: |
           set -euo pipefail
           VER="${{ needs.build.outputs.version }}"
           if [ -z "$VER" ]; then VER=$(git describe --tags --always 2>/dev/null || echo "dev"); fi
-          # Rolling tag for continuous builds; semantic tags still win when present
           TAG="agent-latest"
           if [[ "$VER" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then TAG="$VER"; fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           ls -la dist/
-          # Normalize MSI name for release asset
-          if [ -f dist/vaultbackup-agent-windows-amd64.msi ]; then
-            cp -f dist/vaultbackup-agent-windows-amd64.msi dist/vaultbackup-agent-windows-amd64.msi
-          fi
+          test -f dist/vaultbackup-agent-linux-amd64
+          test -f dist/vaultbackup-agent-windows-amd64.msi
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
