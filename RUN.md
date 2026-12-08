@@ -7,25 +7,21 @@
 ## Quick start
 
 1. Download the binary for your OS from the install page.
-2. Accept the EULA in the Web UI (or config `terms_accepted` / `terms_version`).
-3. Enter your **AGENT_LICENSE_TOKEN** (license code from the console).
-4. Configure database + destination; run once or leave the schedule running.
+2. Accept the EULA in the Web UI on first run.
+3. Paste a Desktop Agent token from the console.
+4. Configure database + destination, test both, save, run once.
 
-## Config
+## Config keys (high level)
 
-Default path: `config.yaml` (override with `-config`).
-
-Important keys:
-
-| Key | Purpose |
-|-----|---------|
+| Key | Notes |
+|-----|-------|
 | `name` | Agent display name |
-| `work_dir` | Working directory for dumps, chain, baseline |
-| `database.type` | Engine: `postgres`, `mysql`, `files`, … |
-| `database.uri` | Connection string or path |
-| `database.backup_type` | `full`, `schema`, `incremental` (files), `rman` (Oracle), `log`/`wal`/`binlog`/`oplog` (archive shipping) |
+| `schedule` | Cron (e.g. `0 3 * * *`) |
+| `work_dir` | Local working directory |
+| `database.type` / `database.uri` / `database.backup_type` | Engine + connection + type (`full`, `schema`, `incremental` files-only, `log`/`wal`/`binlog`/`oplog` shipping) |
 | `destination.mode` | `local`, `s3`, `azure`, `webdav`, `sftp` |
 | `license.token` / env `AGENT_LICENSE_TOKEN` | License binding |
+| Config file format | **JSON** (default path still named `config.yaml` for history; contents must be JSON or sealed JSON envelope) |
 | `terms_accepted` / `terms_version` | EULA gate |
 
 ## CLI flags
@@ -79,58 +75,19 @@ Ship log backups on a schedule after regular full backups. Manifests use `kind=l
 
 Archive-directory shipping for continuous recovery. Always keep a prior **full** base.
 
-| Engine | Env | URI | Type |
-|--------|-----|-----|------|
-| postgres | `PG_WAL_ARCHIVE` | `?archive_dir=` | `log` / `wal` |
-| mysql | `MY_BINLOG_ARCHIVE` | `?archive_dir=` | `log` / `binlog` |
-| mssql | `MSSQL_LOG_ARCHIVE` | `?archive_dir=` | `log` |
-| mongodb | `MONGO_OPLOG_ARCHIVE` | `?archive_dir=` | `log` / `oplog` |
+| Engine | Types | Env / URI |
+|--------|-------|-----------|
+| PostgreSQL | `log`, `wal` | `PG_WAL_ARCHIVE` or `?archive_dir=` |
+| MySQL / MariaDB | `log`, `binlog` | `MY_BINLOG_ARCHIVE` or `?archive_dir=` |
+| SQL Server | `log` | `MSSQL_LOG_ARCHIVE` or `?archive_dir=` |
+| MongoDB | `log`, `oplog` | `MONGO_OPLOG_ARCHIVE` or `?archive_dir=` |
 
-Example (Postgres):
+Restore is **operator-driven**: restore full base, extract archive, apply with engine tools (`pg_wal` / `mysqlbinlog` / `RESTORE LOG` / `mongorestore --oplogReplay`). The agent writes `RESTORE-NOTES.txt` next to extracted log archives.
 
-```bash
-export PG_WAL_ARCHIVE=/var/lib/postgresql/archive
-# agent config: database.type=postgres, database.backup_type=log
-```
+## Retention
 
-Restore remains **operator-driven**: restore full → apply shipped logs with engine tools → set recovery target.
-
-## Catalog & restore
-
-| Artifact | Location | Purpose |
-|----------|----------|---------|
-| Payload | destination | Encrypted or plain dump |
-| Manifest | `<payload>.manifest.json` | Engine, kind, size, chain id |
-| Chain | agent work dir `chain.json` | Last full / incremental / log key and sequence |
-
-Restore: CLI `-restore` or Web UI Stored backups → Restore. Decrypts `.vbenc` when encryption is enabled. WAL objects need operator recovery setup (see CAPABILITIES).
-
-## License
-
-After install, the user enters **AGENT_LICENSE_TOKEN**. The agent binds the device and checks in periodically. Without a valid token (and accepted EULA), backups are blocked.
+`retention` (count) and optional `retention_policy` (`daily` / `weekly` / `monthly` / `yearly` / `keep`). Never deletes `agent.key`, logs, or history.
 
 ## Support
 
-See [docs/SUPPORT.md](docs/SUPPORT.md) and [CAPABILITIES.md](CAPABILITIES.md).
-
-## Oracle (RMAN / Data Pump)
-
-```bash
-export ORACLE_HOME=/u01/app/oracle/product/19.0.0/dbhome_1
-export ORACLE_SID=ORCL
-./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once
-
-export ORACLE_BACKUP=rman
-export ORACLE_RMAN_SCRIPT=/etc/vaultbackup/rman-full.rcv
-./vaultbackup-agent -config /etc/vaultbackup/config.yaml -once
-```
-
-## IBM i / AS/400
-
-```bash
-# database.type: as400
-# database.uri: as400-ssh://qsecofr:pass@ibmi.example.com/MYLIB,APPLIB?savsec=1
-# database.uri: file:/mnt/ibmi/MYLIB.savf
-```
-
-SSH key auth: `as400-ssh://user@host/MYLIB?key=/path/id_rsa&port=22`.
+See [docs/SUPPORT.md](docs/SUPPORT.md) and [docs/DOWNLOADS.md](docs/DOWNLOADS.md).
