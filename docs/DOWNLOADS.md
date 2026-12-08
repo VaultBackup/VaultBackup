@@ -3,7 +3,7 @@
 Install page: https://backup.enadoctemp.workers.dev/install  
 End-user support: [SUPPORT.md](SUPPORT.md)
 
-## Routes
+## Preferred routes (Worker)
 
 | Path | File on `main` |
 |------|----------------|
@@ -14,6 +14,17 @@ End-user support: [SUPPORT.md](SUPPORT.md)
 | `/download/darwin-amd64` | `vaultbackup-agent-darwin-amd64` |
 | `/download/linux-amd64` | `vaultbackup-agent-linux-amd64` |
 | `/download/linux-arm64` | `vaultbackup-agent-linux-arm64` |
+
+Base: `https://backup.enadoctemp.workers.dev`
+
+## GitHub Release (operators / CI)
+
+After each successful **Build Agent Binaries** run, CI refreshes a rolling pre-release:
+
+- Tag: [`agent-latest`](https://github.com/VaultBackup/VaultBackup/releases/tag/agent-latest)
+- Assets: all platform binaries, Windows MSI, `SHA256SUMS`
+
+Prefer the Worker `/download/*` URLs for end users. Use the release when you need checksums attached to a tagged build or offline distribution from GitHub.
 
 ## Client tip: GET vs HEAD
 
