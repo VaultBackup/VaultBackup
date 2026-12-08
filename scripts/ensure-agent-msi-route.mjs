@@ -39,7 +39,7 @@ const newGrid = `    <p style="margin:0.75rem 0 0.35rem"><strong style="color:#f
       <a class="btn" href="/download/windows-amd64">Windows portable EXE (x64)</a>
       <a class="btn" href="/download/windows-arm64">Windows portable EXE (ARM64)</a>
     </div>
-    <p style="margin:1rem 0 0.35rem"><strong style="color:#fff">macOS &amp; Linux</strong></p>
+    <p style="margin:1rem 0 0.35rem"><strong style="color:#fff">macOS & Linux</strong></p>
     <div class="grid grid-2" style="margin-top:0.5rem">
       <a class="btn" href="/download/darwin-arm64">macOS (Apple Silicon)</a>
       <a class="btn" href="/download/darwin-amd64">macOS (Intel)</a>
@@ -48,13 +48,11 @@ const newGrid = `    <p style="margin:0.75rem 0 0.35rem"><strong style="color:#f
     </div>`;
 
 if (s.includes('/download/windows-msi') && s.includes('Pick the binary for your OS')) {
-  // Replace simple grid if present
   if (s.includes(oldGrid)) {
     s = s.replace(oldGrid, newGrid);
     changed = true;
     console.log("Replaced install download grid with MSI-first layout");
   } else if (!s.includes("Download Windows Installer (MSI)")) {
-    // Fallback: insert MSI-first block before first windows-amd64-only grid
     const alt = `    <div class="grid grid-2" style="margin-top:1rem">
       <a class="btn" href="/download/windows-amd64">Windows (x64)</a>`;
     if (s.includes(alt)) {
@@ -123,3 +121,11 @@ if (changed) {
 } else {
   console.log("No file changes needed");
 }
+
+// Hard gate: deploy must not ship without MSI route in AGENT_BINARIES
+const final = fs.readFileSync(path, "utf8");
+if (!final.includes('"windows-msi"') || !final.includes("vaultbackup-agent-windows-amd64.msi")) {
+  console.error("VERIFY FAILED: windows-msi missing from", path);
+  process.exit(1);
+}
+console.log("VERIFY OK: windows-msi present in AGENT_BINARIES");
