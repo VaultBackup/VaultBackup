@@ -181,9 +181,10 @@ footer { margin-top:2rem; padding-top:1rem; border-top:1px solid var(--border); 
 
   <div class="card">
     <h2 style="margin-top:0;border:0;padding:0">1. Download</h2>
-    <p class="muted" style="margin-top:0.25rem">Pick the binary for your OS and CPU. Files are served from the public GitHub repository.</p>
+    <p class="muted" style="margin-top:0.25rem">Pick the binary for your OS and CPU. Files are served securely from this site (repo is private). Prefer the Windows MSI for office PCs.</p>
     <div class="grid grid-2" style="margin-top:1rem">
-      <a class="btn" href="/download/windows-amd64">Windows (x64)</a>
+      <a class="btn" href="/download/windows-msi" style="background:#16a34a;font-weight:700">Download Windows Installer (MSI)</a>
+      <a class="btn" href="/download/windows-amd64">Windows (x64 EXE)</a>
       <a class="btn" href="/download/windows-arm64">Windows (ARM64)</a>
       <a class="btn" href="/download/darwin-arm64">macOS (Apple Silicon)</a>
       <a class="btn" href="/download/darwin-amd64">macOS (Intel)</a>
@@ -207,9 +208,14 @@ footer { margin-top:2rem; padding-top:1rem; border-top:1px solid var(--border); 
 <pre>chmod +x vaultbackup-agent-linux-amd64   # or darwin-arm64, etc.
 ./vaultbackup-agent-linux-amd64 --webui 127.0.0.1:8787</pre>
     <p class="muted">Open <code>http://127.0.0.1:8787</code>, paste the agent token, choose database and destination, then Save.</p>
-    <h2>Windows</h2>
+    <h2>Windows (MSI recommended)</h2>
+<pre>msiexec /i vaultbackup-agent-windows-amd64.msi
+:: optional quiet install:
+msiexec /i vaultbackup-agent-windows-amd64.msi /qn</pre>
+    <p class="muted">Then open <code>http://127.0.0.1:8787</code>, paste the agent token, choose database and storage, Save, Test license, Run backup.</p>
+    <h2>Windows (portable EXE)</h2>
 <pre>vaultbackup-agent-windows-amd64.exe --webui 127.0.0.1:8787</pre>
-    <p class="muted">Open the same address in a browser and complete the setup wizard.</p>
+    <p class="muted">Same browser setup at <code>http://127.0.0.1:8787</code>.</p>
   </div>
 
   <div class="card">
@@ -6760,6 +6766,7 @@ function htmlPage(page) {
 
 // Public agent binary downloads (repo is private — proxy via GH_TOKEN or R2)
 const AGENT_BINARIES = {
+  "windows-msi": { file: "vaultbackup-agent-windows-amd64.msi", contentType: "application/x-msi" },
   "windows-amd64": { file: "vaultbackup-agent-windows-amd64.exe", contentType: "application/vnd.microsoft.portable-executable" },
   "windows-arm64": { file: "vaultbackup-agent-windows-arm64.exe", contentType: "application/vnd.microsoft.portable-executable" },
   "darwin-amd64": { file: "vaultbackup-agent-darwin-amd64", contentType: "application/octet-stream" },
